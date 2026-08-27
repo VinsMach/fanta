@@ -1,0 +1,21 @@
+/vendor/
+/node_modules/
+.env
+.env.backup
+.env.production
+.phpunit.result.cache
+/.phpunit.cache
+/storage/*.key
+/storage/pail
+/storage/app/profiles/
+/public/hot
+/public/storage
+.DS_Store
+.idea/
+.vscode/
+*.log
+
+# Private league inputs and generated datasets
+data/raw/calendario_lega.*
+data/processed/
+data/uploads/

@@ -1,0 +1,6 @@
+name: astario
+recipe: lamp
+config:
+  webroot: public
+  xdebug: true
+  php: '8.3'

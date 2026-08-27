@@ -1,0 +1,511 @@
+<?php
+
+namespace App\Advisor;
+
+use App\Models\AdvisorActivity;
+use App\Models\AuctionState;
+use App\Models\StoredProfile;
+use App\Models\User;
+use App\Models\Workspace;
+use Illuminate\Database\Eloquent\Builder;
+
+final class AdvisorService
+{
+    public const PROFILE_NAME = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/';
+
+    public const SOURCE_GROUPS = ['current_sources', 'history_sources'];
+
+    public const SOURCE_SUFFIXES = [
+        'current_sources' => [
+            'player_list' => '.xlsx',
+            'serie_a_calendar' => '.xlsx',
+            'teams' => '.csv',
+            'starters' => '.csv',
+            'set_pieces' => '.csv',
+            'auction_guide' => '.csv',
+            'league_calendar' => '.xlsx',
+        ],
+        'history_sources' => [
+            'stats_2025_26' => '.xlsx',
+            'stats_2024_25' => '.xlsx',
+            'stats_2023_24' => '.xlsx',
+        ],
+    ];
+
+    public function __construct(
+        private readonly string $datasetsDir,
+        private readonly string $uploadsDir,
+        private readonly string $rawDir,
+        private readonly string $projectRoot,
+        private readonly string $defaultProfilePath,
+        private readonly string $identityOverridesPath,
+        private readonly int $workspaceId,
+    ) {}
+
+    public static function forWorkspace(Workspace $workspace): self
+    {
+        $key = $workspace->storageKey();
+
+        return new self(
+            rtrim((string) config('advisor.datasets_dir'), '/').'/'.$key,
+            rtrim((string) config('advisor.uploads_dir'), '/').'/'.$key,
+            (string) config('advisor.raw_dir'),
+            base_path(),
+            (string) config('advisor.default_profile'),
+            (string) config('advisor.identity_overrides'),
+            $workspace->id,
+        );
+    }
+
+    public function defaultProfile(): LeagueProfile
+    {
+        $template = LeagueProfile::loadJson($this->defaultProfilePath);
+        $stored = $this->profiles()->where('profile_id', $template->profileId())->first()
+            ?? $this->profiles()->latest('updated_at')->first();
+        if ($stored) {
+            return $this->withCalendarParticipants($this->validateProfile($stored->payload));
+        }
+
+        return $this->withCalendarParticipants($template);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function profileIndex(): array
+    {
+        $names = $this->profiles()->orderBy('profile_id')->pluck('profile_id')->all();
+        $defaultId = LeagueProfile::loadJson($this->defaultProfilePath)->profileId();
+        if (! in_array($defaultId, $names, true)) {
+            array_unshift($names, $defaultId);
+        }
+
+        return array_values($names);
+    }
+
+    public function loadSavedProfile(string $name): LeagueProfile
+    {
+        $this->assertProfileName($name);
+        $stored = $this->profiles()->where('profile_id', $name)->first();
+        if ($stored) {
+            $profile = $this->validateProfile($stored->payload);
+            if ($profile->profileId() !== $name) {
+                throw new ProfileRequestException('The saved profile ID does not match its file name.');
+            }
+
+            return $this->withCalendarParticipants($profile);
+        }
+        $template = LeagueProfile::loadJson($this->defaultProfilePath);
+        if ($template->profileId() === $name) {
+            return $this->withCalendarParticipants($template);
+        }
+
+        throw new ProfileRequestException('The saved profile does not exist.');
+    }
+
+    /**
+     * @param  array<string, mixed>  $request
+     */
+    public function resolveProfile(array $request): LeagueProfile
+    {
+        $inline = $request['profile'] ?? null;
+        $savedId = $request['profile_id'] ?? null;
+        if ($inline !== null && $savedId !== null) {
+            throw new ProfileRequestException('Specify either profile or profile_id, not both.');
+        }
+        if (is_array($inline)) {
+            return $this->withCalendarParticipants($this->validateProfile($inline));
+        }
+        if (is_string($inline)) {
+            $savedId = $inline;
+        }
+        if (! is_string($savedId) || ! preg_match(self::PROFILE_NAME, $savedId)) {
+            throw new ProfileRequestException('A profile object or valid saved profile_id is required.');
+        }
+
+        return $this->loadSavedProfile($savedId);
+    }
+
+    /**
+     * @param  array<string, mixed>  $value
+     */
+    public function saveProfile(string $name, array $value, ?User $actor = null): LeagueProfile
+    {
+        $this->assertProfileName($name);
+        $profile = $this->validateProfile($value);
+        if ($profile->profileId() !== $name) {
+            throw new \InvalidArgumentException('profile_id must match the saved profile name');
+        }
+        $this->profiles()->updateOrCreate(
+            [
+                'workspace_id' => $this->workspaceId,
+                'profile_id' => $name,
+            ],
+            [
+                'name' => $profile->name(),
+                'payload' => $profile->toArray(),
+                'updated_by' => $actor?->id,
+            ],
+        );
+        $this->recordActivity($actor, 'saved', $name, 'Profilo aggiornato.');
+
+        return $profile;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function generate(LeagueProfile $profile, ?User $actor = null): array
+    {
+        $this->ensureDirectories();
+        $builder = new ProjectionBuilder(
+            $this->rawDir,
+            $this->datasetsDir,
+            $this->projectRoot,
+            $this->identityOverridesPath,
+        );
+        $builder->build($profile);
+        $path = $this->auctionDatasetPath($profile);
+        if (! is_file($this->datasetsDir.'/'.$path)) {
+            $path = null;
+        }
+        $this->recordActivity($actor, 'generated', $profile->profileId(), 'Dataset rigenerato.');
+
+        return [
+            'profile_id' => $profile->profileId(),
+            'profile_hash' => $profile->configurationHash(),
+            'dataset_path' => $path,
+            'dataset_manifest' => $this->datasetManifest(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function simulate(LeagueProfile $profile, int $iterations = 1000, int $seed = 202627, ?User $actor = null): array
+    {
+        $outputDir = $this->datasetsDir.'/'.$profile->profileId().'/'.str_replace('/', '-', $profile->season()['season']);
+        $payloadPath = $outputDir.'/auction_data.json';
+        if (! is_file($payloadPath)) {
+            throw new \RuntimeException('auction_data.json is missing; generate the dataset first.');
+        }
+        $payload = json_decode((string) file_get_contents($payloadPath), true, 512, JSON_THROW_ON_ERROR);
+        if (empty($payload['calendario_lega'])) {
+            throw new \InvalidArgumentException('League calendar is required to simulate the season.');
+        }
+        $resolver = new SourceResolver($this->rawDir, $this->projectRoot);
+        ArtifactFreshness::assertDatasetIsCurrent($profile, $payload, $resolver);
+        $league = LeagueConfig::fromProfile($profile);
+        $simulator = new SeasonSimulator;
+        $rosters = $simulator->makeSampleRosters($payload, $league);
+        $result = $simulator->simulate($payload, $rosters, $iterations, $seed, $league);
+        $datasetHash = $payload['meta']['profile']['dataset_input_hash'] ?? '';
+        $result['meta'] = [
+            'dataset_input_hash' => $datasetHash !== '' ? $datasetHash : null,
+            'simulation_input_hash' => ArtifactFreshness::simulationInputHash((string) $datasetHash, $profile),
+            'seed' => $seed,
+            'iterations' => $iterations,
+            'simulator_version' => ArtifactFreshness::SIMULATOR_VERSION,
+        ];
+        if (! is_dir($outputDir) && ! mkdir($outputDir, 0775, true) && ! is_dir($outputDir)) {
+            throw new \RuntimeException("Unable to write {$outputDir}");
+        }
+        file_put_contents($outputDir.'/season_simulation.json', json_encode($result, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+        $this->recordActivity(
+            $actor,
+            'simulated',
+            $profile->profileId(),
+            "Simulazione Monte Carlo ({$iterations} stagioni).",
+            ['iterations' => $iterations, 'seed' => $seed],
+        );
+
+        return $result;
+    }
+
+    /**
+     * @param  array<string, mixed>  $profile
+     * @return list<array<string, mixed>>
+     */
+    public function sourceStatus(array $profile): array
+    {
+        $loaded = $this->validateProfile($profile);
+        $resolver = new SourceResolver($this->rawDir, $this->projectRoot);
+        $statuses = [];
+        foreach (self::SOURCE_GROUPS as $group) {
+            foreach ($loaded->toArray()[$group] as $source) {
+                $statuses[] = [
+                    'group' => $group,
+                    'name' => $source['name'],
+                    'path' => $source['path'],
+                    'exists' => $resolver->existingPath($source['path']) !== null,
+                ];
+            }
+        }
+
+        return $statuses;
+    }
+
+    /**
+     * @return array{path: string, filename: string, size: int}
+     */
+    public function storeUpload(string $profileId, string $group, string $sourceName, string $filename, string $contents, ?User $actor = null): array
+    {
+        $this->assertProfileName($profileId);
+        $suffix = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        $expected = self::SOURCE_SUFFIXES[$group][$sourceName] ?? null;
+        if ($expected === null || '.'.$suffix !== $expected) {
+            throw new \InvalidArgumentException($expected ? "This source requires a {$expected} file." : 'Upload paths must identify a profile, source group, and source name.');
+        }
+        $size = strlen($contents);
+        if ($size < 1 || $size > 50_000_000) {
+            throw new \InvalidArgumentException('Upload size must be between 1 byte and 50 MB.');
+        }
+        $this->ensureDirectories();
+        $target = $this->uploadsDir.'/'.$profileId.'/'.$group.'/'.$sourceName.$expected;
+        $directory = dirname($target);
+        if (! is_dir($directory) && ! mkdir($directory, 0775, true) && ! is_dir($directory)) {
+            throw new \RuntimeException('The source file could not be stored.');
+        }
+        $temporary = $target.'.tmp';
+        file_put_contents($temporary, $contents);
+        rename($temporary, $target);
+        $this->recordActivity($actor, 'uploaded', $profileId, "Caricato {$sourceName}.");
+
+        return [
+            'path' => $target,
+            'filename' => basename($filename),
+            'size' => $size,
+        ];
+    }
+
+    /**
+     * @return array{datasets: list<array<string, mixed>>}
+     */
+    public function datasetManifest(): array
+    {
+        if (! file_exists($this->datasetsDir)) {
+            return ['datasets' => []];
+        }
+        if (! is_dir($this->datasetsDir)) {
+            throw new \RuntimeException('Dataset storage is unavailable.');
+        }
+        $datasets = [];
+        $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->datasetsDir, \FilesystemIterator::SKIP_DOTS));
+        foreach ($iterator as $file) {
+            if ($file->isFile() && str_ends_with($file->getFilename(), '.json')) {
+                $relative = ltrim(str_replace('\\', '/', substr($file->getPathname(), strlen(realpath($this->datasetsDir) ?: $this->datasetsDir))), '/');
+                $datasets[] = [
+                    'path' => $relative,
+                    'size_bytes' => $file->getSize(),
+                    'modified_at' => gmdate('c', $file->getMTime()),
+                ];
+            }
+        }
+        usort($datasets, fn ($a, $b) => $a['path'] <=> $b['path']);
+
+        return ['datasets' => $datasets];
+    }
+
+    public function datasetPath(string $relativePath): string
+    {
+        if ($relativePath === '' || str_contains($relativePath, '\\') || ! str_ends_with($relativePath, '.json')) {
+            throw new \InvalidArgumentException('Dataset paths must be relative JSON paths.');
+        }
+        $root = realpath($this->datasetsDir) ?: $this->datasetsDir;
+        $candidate = $this->datasetsDir.'/'.$relativePath;
+        $resolved = realpath($candidate) ?: $candidate;
+        $rootPrefix = rtrim(str_replace('\\', '/', $root), '/').'/';
+        $resolvedNormalized = str_replace('\\', '/', $resolved);
+        if (! str_starts_with($resolvedNormalized, rtrim(str_replace('\\', '/', $root), '/'))) {
+            throw new \InvalidArgumentException('Dataset paths must stay within dataset storage.');
+        }
+
+        return $resolved;
+    }
+
+    public function auctionDatasetPath(LeagueProfile $profile): string
+    {
+        return $profile->profileId().'/'.str_replace('/', '-', $profile->season()['season']).'/auction_data.json';
+    }
+
+    /**
+     * @param  array<string, mixed>  $value
+     */
+    public function validateProfile(array $value): LeagueProfile
+    {
+        try {
+            $profile = LeagueProfile::fromArray($value);
+        } catch (\InvalidArgumentException|\TypeError|\Error $error) {
+            throw new ProfileRequestException($error->getMessage(), 0, $error);
+        }
+        if (! preg_match(self::PROFILE_NAME, $profile->profileId())) {
+            throw new ProfileRequestException('profile_id must use letters, numbers, underscores, or hyphens.');
+        }
+
+        return $profile;
+    }
+
+    public function withCalendarParticipants(LeagueProfile $profile): LeagueProfile
+    {
+        $source = null;
+        foreach ($profile->currentSources() as $item) {
+            if ($item['name'] === 'league_calendar') {
+                $source = $item;
+                break;
+            }
+        }
+        if ($source === null) {
+            return $profile;
+        }
+        $resolver = new SourceResolver($this->rawDir, $this->projectRoot);
+        $calendarPath = $resolver->existingPath($source['path']);
+        if ($calendarPath === null) {
+            return $profile;
+        }
+        $calendar = LeagueCalendar::load($calendarPath, $profile->profileId());
+        $teams = $calendar['teams'];
+        $userTeam = in_array($profile->participants()['user_team'], $teams, true)
+            ? $profile->participants()['user_team']
+            : $teams[0];
+
+        return $profile->withParticipants($teams, $userTeam);
+    }
+
+    /**
+     * @return array{state: ?array<string, mixed>, updated_at: ?string, user: ?string}
+     */
+    public function auctionState(string $profileId): array
+    {
+        $this->assertProfileName($profileId);
+        $stored = $this->auctions()->with('editor:id,name')->where('profile_id', $profileId)->first();
+        if (! $stored) {
+            return ['state' => null, 'updated_at' => null, 'user' => null];
+        }
+
+        return [
+            'state' => is_array($stored->payload) ? $stored->payload : null,
+            'updated_at' => $stored->updated_at?->toIso8601String(),
+            'user' => $stored->editor?->name,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $state
+     * @return array{state: array<string, mixed>, updated_at: ?string, user: ?string}
+     */
+    public function saveAuctionState(string $profileId, array $state, ?User $actor = null): array
+    {
+        $this->assertProfileName($profileId);
+        $payload = $this->validateAuctionState($state);
+        $stored = $this->auctions()->updateOrCreate(
+            [
+                'workspace_id' => $this->workspaceId,
+                'profile_id' => $profileId,
+            ],
+            [
+                'payload' => $payload,
+                'updated_by' => $actor?->id,
+            ],
+        );
+        $stored->load('editor:id,name');
+
+        return [
+            'state' => $stored->payload,
+            'updated_at' => $stored->updated_at?->toIso8601String(),
+            'user' => $stored->editor?->name ?? $actor?->name,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $state
+     * @return array<string, mixed>
+     */
+    private function validateAuctionState(array $state): array
+    {
+        $version = filter_var($state['version'] ?? null, FILTER_VALIDATE_INT);
+        $teams = $state['teams'] ?? null;
+        $history = $state['history'] ?? null;
+        $undone = $state['undone'] ?? [];
+        if ($version === false || $version < 1 || $version > 10) {
+            throw new \InvalidArgumentException('Auction state version is invalid.');
+        }
+        if (! is_array($teams) || $teams === [] || count($teams) > 20) {
+            throw new \InvalidArgumentException('Auction state teams are invalid.');
+        }
+        if (! is_array($history) || count($history) > 5000 || ! is_array($undone) || count($undone) > 5000) {
+            throw new \InvalidArgumentException('Auction state history is invalid.');
+        }
+
+        return [
+            'version' => $version,
+            'teams' => array_values($teams),
+            'history' => array_values($history),
+            'undone' => array_values($undone),
+        ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function recentActivity(int $limit = 5): array
+    {
+        return AdvisorActivity::query()
+            ->where('workspace_id', $this->workspaceId)
+            ->with('user:id,name')
+            ->latest()
+            ->limit($limit)
+            ->get()
+            ->map(fn (AdvisorActivity $activity) => [
+                'action' => $activity->action,
+                'message' => $activity->message,
+                'profile_id' => $activity->profile_id,
+                'user' => $activity->user?->name,
+                'created_at' => $activity->created_at?->toIso8601String(),
+            ])
+            ->all();
+    }
+
+    public function recordActivity(?User $actor, string $action, ?string $profileId, string $message, array $meta = []): void
+    {
+        AdvisorActivity::query()->create([
+            'workspace_id' => $this->workspaceId,
+            'user_id' => $actor?->id,
+            'action' => $action,
+            'profile_id' => $profileId,
+            'message' => $message,
+            'meta' => $meta === [] ? null : $meta,
+        ]);
+    }
+
+    /**
+     * @return Builder<StoredProfile>
+     */
+    private function profiles()
+    {
+        return StoredProfile::query()->where('workspace_id', $this->workspaceId);
+    }
+
+    /**
+     * @return Builder<AuctionState>
+     */
+    private function auctions()
+    {
+        return AuctionState::query()->where('workspace_id', $this->workspaceId);
+    }
+
+    private function ensureDirectories(): void
+    {
+        foreach ([$this->datasetsDir, $this->uploadsDir] as $directory) {
+            if (! is_dir($directory) && ! mkdir($directory, 0775, true) && ! is_dir($directory)) {
+                throw new \RuntimeException("Unable to write {$directory}");
+            }
+        }
+    }
+
+    private function assertProfileName(string $name): void
+    {
+        if (! preg_match(self::PROFILE_NAME, $name)) {
+            throw new \InvalidArgumentException('Profile names must use letters, numbers, underscores, or hyphens.');
+        }
+    }
+}
