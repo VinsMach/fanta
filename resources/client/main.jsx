@@ -21,6 +21,7 @@ import {
   loadAuctionState,
   loadDatasetUrl,
   rulesFor,
+  applyAuctionEvent,
   saveAuctionState,
   seasonSimulationPath,
 } from "./profile-client.js";
@@ -1187,6 +1188,8 @@ function Auction({ data, openPlayer, rules, profileId }) {
   const storageKey = auctionStorageKey(activeProfileId, workspaceId);
   const rulesSignature = JSON.stringify(activeRules);
   const lastRemoteAt = useRef("");
+  const lastRemoteRevision = useRef(0);
+  const [lastEditor, setLastEditor] = useState("");
   const configuredUserIndex = Number(activeRules.userTeam);
   const defaultUserTeamIndex = Math.max(
     0,
@@ -1226,6 +1229,31 @@ function Auction({ data, openPlayer, rules, profileId }) {
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const worker = useRef();
   const skipPersist = useRef(false);
+  const applyServerAuction = (payload) => {
+    if (!payload?.state) return false;
+    const hydrated = rehydrateAuction(payload.state, data.players, activeRules);
+    if (!hydrated) return false;
+    lastRemoteAt.current = payload.updated_at || "";
+    lastRemoteRevision.current = Number(payload.revision) || 0;
+    if (payload.user) setLastEditor(payload.user);
+    skipPersist.current = true;
+    setState(hydrated);
+    return true;
+  };
+  const rememberRevision = (payload) => {
+    if (!payload) return;
+    if (payload.updated_at) lastRemoteAt.current = payload.updated_at;
+    if (payload.revision != null) lastRemoteRevision.current = Number(payload.revision) || 0;
+    if (payload.user) setLastEditor(payload.user);
+  };
+  const handleAuctionConflict = (error) => {
+    if (error?.status === 409 && applyServerAuction(error.details)) {
+      setMessage(error.message || "Lo stato dell'asta è cambiato su un altro schermo.");
+      setMessageType("error");
+      return true;
+    }
+    return false;
+  };
   const workerHistory = state.history.flatMap((transaction) => {
     const transactionPlayer = data.players.find(
       (candidate) =>
@@ -1251,19 +1279,15 @@ function Auction({ data, openPlayer, rules, profileId }) {
         const remote = await loadAuctionState(activeProfileId);
         if (cancelled) return;
         if (remote?.state) {
-          const hydrated = rehydrateAuction(remote.state, data.players, activeRules);
-          if (!hydrated) return;
-          lastRemoteAt.current = remote.updated_at || "";
-          skipPersist.current = true;
-          setState(hydrated);
+          applyServerAuction(remote);
           return;
         }
-        const local = loadAuction();
-        if (!local.history.length && !local.undone?.length) return;
-        const saved = await saveAuctionState(activeProfileId, serializeAuction(local));
-        if (!cancelled && saved?.updated_at) lastRemoteAt.current = saved.updated_at;
-      } catch {
-        /* localStorage remains the fallback if the shared copy is unavailable */
+        const saved = await saveAuctionState(activeProfileId, serializeAuction(loadAuction()), {
+          revision: lastRemoteRevision.current,
+        });
+        if (!cancelled) rememberRevision(saved);
+      } catch (error) {
+        if (!cancelled) handleAuctionConflict(error);
       }
     })();
     return () => {
@@ -1278,11 +1302,11 @@ function Auction({ data, openPlayer, rules, profileId }) {
       return;
     }
     const handle = setTimeout(() => {
-      saveAuctionState(activeProfileId, serialized)
-        .then((payload) => {
-          if (payload?.updated_at) lastRemoteAt.current = payload.updated_at;
-        })
-        .catch(() => {});
+      saveAuctionState(activeProfileId, serialized, {
+        revision: lastRemoteRevision.current,
+      })
+        .then(rememberRevision)
+        .catch((error) => handleAuctionConflict(error));
     }, 400);
     return () => clearTimeout(handle);
   }, [state, storageKey, activeProfileId]);
@@ -1291,12 +1315,11 @@ function Auction({ data, openPlayer, rules, profileId }) {
       if (document.hidden) return;
       try {
         const remote = await loadAuctionState(activeProfileId);
-        if (!remote?.state || !remote.updated_at || remote.updated_at <= lastRemoteAt.current) return;
-        const hydrated = rehydrateAuction(remote.state, data.players, activeRules);
-        if (!hydrated) return;
-        lastRemoteAt.current = remote.updated_at;
-        skipPersist.current = true;
-        setState(hydrated);
+        if (!remote?.state) return;
+        const remoteRevision = Number(remote.revision) || 0;
+        if (remoteRevision > 0 && remoteRevision <= lastRemoteRevision.current) return;
+        if (remoteRevision === 0 && (!remote.updated_at || remote.updated_at <= lastRemoteAt.current)) return;
+        applyServerAuction(remote);
       } catch {
         /* keep the local board if polling fails */
       }
@@ -1398,6 +1421,7 @@ function Auction({ data, openPlayer, rules, profileId }) {
       );
       return setMessageType("error");
     }
+    skipPersist.current = true;
     setState((s) => ({
       ...s,
       teams: s.teams.map((t, i) =>
@@ -1412,6 +1436,22 @@ function Auction({ data, openPlayer, rules, profileId }) {
       history: [...s.history, { playerId: player.id, owner, price: value }],
       undone: [],
     }));
+    applyAuctionEvent(activeProfileId, {
+      type: "assign",
+      playerId: player.id,
+      owner,
+      price: value,
+      player_name: player.nome,
+    })
+      .then((payload) => {
+        if (!applyServerAuction(payload)) rememberRevision(payload);
+      })
+      .catch((error) => {
+        if (!handleAuctionConflict(error)) {
+          setMessage(error.message || "Non sono riuscito a salvare l'assegnazione.");
+          setMessageType("error");
+        }
+      });
     setMessage(`${player.nome} assegnato a ${team.name} per ${value} crediti.`);
     setMessageType("success");
     setPlayer(null);
@@ -1421,6 +1461,7 @@ function Auction({ data, openPlayer, rules, profileId }) {
   const undo = () => {
     const last = state.history.at(-1);
     if (!last) return;
+    skipPersist.current = true;
     setState((s) => {
       const assigned = { ...s.assigned };
       delete assigned[playerIdKey(last.playerId)];
@@ -1442,6 +1483,16 @@ function Auction({ data, openPlayer, rules, profileId }) {
         ),
       };
     });
+    applyAuctionEvent(activeProfileId, { type: "undo" })
+      .then((payload) => {
+        if (!applyServerAuction(payload)) rememberRevision(payload);
+      })
+      .catch((error) => {
+        if (!handleAuctionConflict(error)) {
+          setMessage(error.message || "Non sono riuscito ad annullare l'assegnazione.");
+          setMessageType("error");
+        }
+      });
     setMessage(
       `Annullata l'assegnazione di ${data.players.find((p) => playerIdKey(p.id) === playerIdKey(last.playerId))?.nome || "giocatore"}.`,
     );
@@ -1465,6 +1516,7 @@ function Auction({ data, openPlayer, rules, profileId }) {
       );
       return setMessageType("error");
     }
+    skipPersist.current = true;
     setState((s) => ({
       ...s,
       teams: s.teams.map((t, i) =>
@@ -1483,6 +1535,16 @@ function Auction({ data, openPlayer, rules, profileId }) {
       history: [...s.history, last],
       undone: s.undone.slice(0, -1),
     }));
+    applyAuctionEvent(activeProfileId, { type: "redo" })
+      .then((payload) => {
+        if (!applyServerAuction(payload)) rememberRevision(payload);
+      })
+      .catch((error) => {
+        if (!handleAuctionConflict(error)) {
+          setMessage(error.message || "Non sono riuscito a ripristinare l'assegnazione.");
+          setMessageType("error");
+        }
+      });
     setMessage(`Ripristinata l'assegnazione di ${restoredPlayer.nome}.`);
     setMessageType("success");
   };
@@ -1581,7 +1643,7 @@ function Auction({ data, openPlayer, rules, profileId }) {
           </strong>
           <small>
             {state.history.length
-              ? `${state.history.at(-1).price} crediti`
+              ? `${state.history.at(-1).price} crediti${lastEditor ? ` · ${lastEditor}` : ""}`
               : "Pronto per iniziare"}
           </small>
         </div>

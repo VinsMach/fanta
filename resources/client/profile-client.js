@@ -67,12 +67,20 @@ async function requestJson(url, { fetchImpl = globalThis.fetch, ...options } = {
 export const loadAuctionState = async (id, options = {}) =>
   requestJson(apiUrl(`/api/auction-state/${encodeURIComponent(profileId(id))}`, options.apiBase), options);
 
-export const saveAuctionState = async (id, state, options = {}) =>
+export const saveAuctionState = async (id, state, { revision, ...options } = {}) =>
   requestJson(apiUrl(`/api/auction-state/${encodeURIComponent(profileId(id))}`, options.apiBase), {
     ...options,
     method: "PUT",
     headers: { "Content-Type": "application/json", ...options.headers },
-    body: JSON.stringify({ state }),
+    body: JSON.stringify({ state, revision }),
+  });
+
+export const applyAuctionEvent = async (id, event, options = {}) =>
+  requestJson(apiUrl(`/api/auction-state/${encodeURIComponent(profileId(id))}/events`, options.apiBase), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options.headers },
+    body: JSON.stringify(event),
   });
 
 const datasetProfileId = (meta) => object(meta.profile).profile_id || meta.profile_id;

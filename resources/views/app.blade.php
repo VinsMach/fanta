@@ -53,7 +53,7 @@
             return response;
           }
           const url = typeof input === "string" ? input : input.url;
-          if (/\/api\/(generate|simulate|profiles\/|uploads\/)/.test(url)) {
+          if (/\/api\/(generate|simulate|profiles\/|uploads\/|auction-state\/)/.test(url)) {
             refreshActivity();
           }
           return response;

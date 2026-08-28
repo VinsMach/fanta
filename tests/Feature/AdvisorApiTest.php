@@ -57,16 +57,122 @@ class AdvisorApiTest extends TestCase
 
         $this->getJson('/api/auction-state/example-2026-27')
             ->assertOk()
-            ->assertJsonPath('state', null);
+            ->assertJsonPath('state', null)
+            ->assertJsonPath('revision', 0);
 
-        $this->putJson('/api/auction-state/example-2026-27', ['state' => $state])
+        $this->putJson('/api/auction-state/example-2026-27', ['state' => $state, 'revision' => 0])
             ->assertOk()
             ->assertJsonPath('state.version', 2)
-            ->assertJsonPath('state.teams.0.name', 'Squadra 1');
+            ->assertJsonPath('state.teams.0.name', 'Squadra 1')
+            ->assertJsonPath('revision', 1);
 
         $this->getJson('/api/auction-state/example-2026-27')
             ->assertOk()
-            ->assertJsonPath('state.teams.1.name', 'Squadra 2');
+            ->assertJsonPath('state.teams.1.name', 'Squadra 2')
+            ->assertJsonPath('revision', 1);
+    }
+
+    public function test_auction_events_keep_concurrent_assignments_and_reject_stale_snapshots(): void
+    {
+        $user = $this->signIn();
+        $user->forceFill(['name' => 'Vincenzo'])->save();
+        $state = [
+            'version' => 2,
+            'teams' => [
+                ['name' => 'Squadra 1', 'startingCredits' => 750],
+                ['name' => 'Squadra 2', 'startingCredits' => 750],
+            ],
+            'history' => [],
+            'undone' => [],
+        ];
+
+        $this->putJson('/api/auction-state/example-2026-27', ['state' => $state, 'revision' => 0])
+            ->assertOk()
+            ->assertJsonPath('revision', 1);
+
+        $this->postJson('/api/auction-state/example-2026-27/events', [
+            'type' => 'assign',
+            'playerId' => 10,
+            'owner' => 0,
+            'price' => 20,
+            'player_name' => 'Totti',
+        ])
+            ->assertOk()
+            ->assertJsonPath('revision', 2)
+            ->assertJsonPath('state.history.0.playerId', 10)
+            ->assertJsonPath('user', 'Vincenzo');
+
+        $this->postJson('/api/auction-state/example-2026-27/events', [
+            'type' => 'assign',
+            'playerId' => 11,
+            'owner' => 1,
+            'price' => 15,
+            'player_name' => 'Del Piero',
+        ])
+            ->assertOk()
+            ->assertJsonPath('revision', 3)
+            ->assertJsonPath('state.history.0.playerId', 10)
+            ->assertJsonPath('state.history.1.playerId', 11);
+
+        $this->postJson('/api/auction-state/example-2026-27/events', [
+            'type' => 'assign',
+            'playerId' => 10,
+            'owner' => 1,
+            'price' => 30,
+            'player_name' => 'Totti',
+        ])
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'auction_conflict')
+            ->assertJsonPath('error.details.revision', 3)
+            ->assertJsonPath('error.details.state.history.1.playerId', 11);
+
+        $this->putJson('/api/auction-state/example-2026-27', ['state' => $state, 'revision' => 1])
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'auction_conflict')
+            ->assertJsonPath('error.details.revision', 3)
+            ->assertJsonPath('error.details.state.history.0.playerId', 10)
+            ->assertJsonPath('error.details.state.history.1.playerId', 11);
+
+        $this->getJson('/api/auction-state/example-2026-27')
+            ->assertOk()
+            ->assertJsonCount(2, 'state.history')
+            ->assertJsonPath('revision', 3);
+
+        $this->getJson('/api/activity')
+            ->assertOk()
+            ->assertJsonPath('activities.0.user', 'Vincenzo')
+            ->assertJsonPath('activities.0.action', 'auction');
+    }
+
+    public function test_auction_undo_and_redo_are_applied_on_the_server(): void
+    {
+        $state = [
+            'version' => 2,
+            'teams' => [
+                ['name' => 'Squadra 1', 'startingCredits' => 750],
+                ['name' => 'Squadra 2', 'startingCredits' => 750],
+            ],
+            'history' => [],
+            'undone' => [],
+        ];
+
+        $this->putJson('/api/auction-state/example-2026-27', ['state' => $state, 'revision' => 0])->assertOk();
+        $this->postJson('/api/auction-state/example-2026-27/events', [
+            'type' => 'assign',
+            'playerId' => 10,
+            'owner' => 0,
+            'price' => 20,
+        ])->assertOk();
+
+        $this->postJson('/api/auction-state/example-2026-27/events', ['type' => 'undo'])
+            ->assertOk()
+            ->assertJsonCount(0, 'state.history')
+            ->assertJsonPath('state.undone.0.playerId', 10);
+
+        $this->postJson('/api/auction-state/example-2026-27/events', ['type' => 'redo'])
+            ->assertOk()
+            ->assertJsonPath('state.history.0.playerId', 10)
+            ->assertJsonCount(0, 'state.undone');
     }
 
     public function test_generate_returns_the_real_error_instead_of_a_generic_500(): void

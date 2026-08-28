@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Advisor\AdvisorService;
+use App\Advisor\AuctionConflictException;
 use App\Advisor\ProfileRequestException;
 use App\Models\User;
 use App\Models\Workspace;
@@ -195,14 +196,42 @@ class AdvisorController extends Controller
         if (! is_array($state)) {
             return $this->error(Response::HTTP_BAD_REQUEST, 'invalid_auction_state', 'Auction state is required.');
         }
+        $revision = $request->input('revision');
+        $expectedRevision = is_numeric($revision) ? (int) $revision : null;
         try {
-            return response()->json($this->advisor()->saveAuctionState($profile, $state, $this->actor($request)));
+            return response()->json($this->advisor()->saveAuctionState(
+                $profile,
+                $state,
+                $this->actor($request),
+                $expectedRevision,
+            ));
+        } catch (AuctionConflictException $error) {
+            return $this->conflict($error);
         } catch (\InvalidArgumentException $error) {
             $code = str_contains($error->getMessage(), 'Profile names') ? 'invalid_profile_name' : 'invalid_auction_state';
 
             return $this->error(Response::HTTP_BAD_REQUEST, $code, $error->getMessage());
         } catch (\Throwable) {
             return $this->error(Response::HTTP_INTERNAL_SERVER_ERROR, 'storage_error', 'The auction could not be saved.');
+        }
+    }
+
+    public function applyAuction(Request $request, string $profile): JsonResponse
+    {
+        try {
+            return response()->json($this->advisor()->applyAuctionEvent(
+                $profile,
+                $request->only(['type', 'playerId', 'player_id', 'owner', 'price', 'player_name']),
+                $this->actor($request),
+            ));
+        } catch (AuctionConflictException $error) {
+            return $this->conflict($error);
+        } catch (\InvalidArgumentException $error) {
+            $code = str_contains($error->getMessage(), 'Profile names') ? 'invalid_profile_name' : 'invalid_auction_event';
+
+            return $this->error(Response::HTTP_BAD_REQUEST, $code, $error->getMessage());
+        } catch (\Throwable) {
+            return $this->error(Response::HTTP_INTERNAL_SERVER_ERROR, 'storage_error', 'The auction event could not be applied.');
         }
     }
 
@@ -254,8 +283,18 @@ class AdvisorController extends Controller
         return $message !== '' ? $message : $fallback;
     }
 
-    private function error(int $status, string $code, string $message): JsonResponse
+    private function conflict(AuctionConflictException $error): JsonResponse
     {
-        return response()->json(['error' => ['code' => $code, 'message' => $message]], $status);
+        return $this->error(Response::HTTP_CONFLICT, 'auction_conflict', $error->getMessage(), $error->snapshot);
+    }
+
+    private function error(int $status, string $code, string $message, mixed $details = null): JsonResponse
+    {
+        $payload = ['code' => $code, 'message' => $message];
+        if ($details !== null) {
+            $payload['details'] = $details;
+        }
+
+        return response()->json(['error' => $payload], $status);
     }
 }

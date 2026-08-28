@@ -36,6 +36,7 @@ Route::middleware('auth')->group(function () {
             Route::put('/uploads/{profile}/{group}/{name}', [AdvisorController::class, 'upload']);
             Route::get('/auction-state/{profile}', [AdvisorController::class, 'showAuction']);
             Route::put('/auction-state/{profile}', [AdvisorController::class, 'saveAuction']);
+            Route::post('/auction-state/{profile}/events', [AdvisorController::class, 'applyAuction']);
             Route::get('/datasets/manifest', [AdvisorController::class, 'manifest']);
             Route::get('/datasets/{profile}/{season}/{file}', [AdvisorController::class, 'dataset'])
                 ->where('file', '[A-Za-z0-9._-]+\\.json');

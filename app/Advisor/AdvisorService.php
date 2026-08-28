@@ -8,6 +8,7 @@ use App\Models\StoredProfile;
 use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 final class AdvisorService
 {
@@ -416,45 +417,168 @@ final class AdvisorService
     }
 
     /**
-     * @return array{state: ?array<string, mixed>, updated_at: ?string, user: ?string}
+     * @return array{state: ?array<string, mixed>, revision: int, updated_at: ?string, user: ?string}
      */
     public function auctionState(string $profileId): array
     {
         $this->assertProfileName($profileId);
         $stored = $this->auctions()->with('editor:id,name')->where('profile_id', $profileId)->first();
         if (! $stored) {
-            return ['state' => null, 'updated_at' => null, 'user' => null];
+            return ['state' => null, 'revision' => 0, 'updated_at' => null, 'user' => null];
         }
 
-        return [
-            'state' => is_array($stored->payload) ? $stored->payload : null,
-            'updated_at' => $stored->updated_at?->toIso8601String(),
-            'user' => $stored->editor?->name,
-        ];
+        return $this->auctionSnapshot($stored);
     }
 
     /**
      * @param  array<string, mixed>  $state
-     * @return array{state: array<string, mixed>, updated_at: ?string, user: ?string}
+     * @return array{state: array<string, mixed>, revision: int, updated_at: ?string, user: ?string}
      */
-    public function saveAuctionState(string $profileId, array $state, ?User $actor = null): array
+    public function saveAuctionState(string $profileId, array $state, ?User $actor = null, ?int $expectedRevision = null): array
     {
         $this->assertProfileName($profileId);
         $payload = $this->validateAuctionState($state);
-        $stored = $this->auctions()->updateOrCreate(
-            [
-                'workspace_id' => $this->workspaceId,
-                'profile_id' => $profileId,
-            ],
-            [
-                'payload' => $payload,
-                'updated_by' => $actor?->id,
-            ],
-        );
-        $stored->load('editor:id,name');
 
+        return DB::transaction(function () use ($profileId, $payload, $actor, $expectedRevision) {
+            $stored = $this->auctions()->where('profile_id', $profileId)->lockForUpdate()->first();
+            if ($stored !== null && $expectedRevision !== null && (int) $stored->revision !== $expectedRevision) {
+                throw new AuctionConflictException(
+                    $this->auctionSnapshot($stored->loadMissing('editor:id,name')),
+                    'Lo stato dell\'asta è cambiato su un altro schermo. Ricarico il tabellone.',
+                );
+            }
+            if ($stored === null) {
+                $stored = $this->auctions()->create([
+                    'workspace_id' => $this->workspaceId,
+                    'profile_id' => $profileId,
+                    'payload' => $payload,
+                    'revision' => 1,
+                    'updated_by' => $actor?->id,
+                ]);
+            } else {
+                $stored->forceFill([
+                    'payload' => $payload,
+                    'revision' => (int) $stored->revision + 1,
+                    'updated_by' => $actor?->id,
+                ])->save();
+            }
+            $stored->load('editor:id,name');
+
+            return $this->auctionSnapshot($stored, $actor);
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $event
+     * @return array{state: array<string, mixed>, revision: int, updated_at: ?string, user: ?string}
+     */
+    public function applyAuctionEvent(string $profileId, array $event, ?User $actor = null): array
+    {
+        $this->assertProfileName($profileId);
+
+        return DB::transaction(function () use ($profileId, $event, $actor) {
+            $stored = $this->auctions()->where('profile_id', $profileId)->lockForUpdate()->first();
+            if ($stored === null) {
+                throw new \InvalidArgumentException('Inizializza l\'asta prima di assegnare un giocatore.');
+            }
+            $payload = $this->validateAuctionState(is_array($stored->payload) ? $stored->payload : []);
+            $type = $event['type'] ?? '';
+            $stored->loadMissing('editor:id,name');
+            $snapshot = $this->auctionSnapshot($stored, $actor);
+            $payload = match ($type) {
+                'assign' => $this->assignAuction($payload, $event, $snapshot),
+                'undo' => $this->undoAuction($payload),
+                'redo' => $this->redoAuction($payload),
+                default => throw new \InvalidArgumentException('Tipo di evento asta non valido.'),
+            };
+            $stored->forceFill([
+                'payload' => $payload,
+                'revision' => (int) $stored->revision + 1,
+                'updated_by' => $actor?->id,
+            ])->save();
+            $stored->load('editor:id,name');
+            if ($type === 'assign') {
+                $name = is_string($event['player_name'] ?? null) ? trim($event['player_name']) : '';
+                if ($name === '') {
+                    $name = 'Giocatore '.(string) ($event['playerId'] ?? $event['player_id'] ?? '');
+                }
+                $this->recordActivity($actor, 'auction', $profileId, mb_substr($name, 0, 80).' assegnato.');
+            }
+
+            return $this->auctionSnapshot($stored, $actor);
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $event
+     * @param  array{state: array<string, mixed>, revision: int, updated_at: ?string, user: ?string}  $snapshot
+     * @return array<string, mixed>
+     */
+    private function assignAuction(array $payload, array $event, array $snapshot): array
+    {
+        $playerId = $event['playerId'] ?? $event['player_id'] ?? null;
+        $owner = filter_var($event['owner'] ?? null, FILTER_VALIDATE_INT);
+        $price = filter_var($event['price'] ?? null, FILTER_VALIDATE_INT);
+        if (! is_scalar($playerId) || trim((string) $playerId) === '') {
+            throw new \InvalidArgumentException('Giocatore non valido.');
+        }
+        $playerId = is_numeric($playerId) ? (int) $playerId : (string) $playerId;
+        if ($owner === false || $owner < 0 || $owner >= count($payload['teams'])) {
+            throw new \InvalidArgumentException('Squadra non valida.');
+        }
+        if ($price === false || $price < 1) {
+            throw new \InvalidArgumentException('Prezzo non valido.');
+        }
+        foreach ($payload['history'] as $item) {
+            if ((string) ($item['playerId'] ?? '') === (string) $playerId) {
+                throw new AuctionConflictException($snapshot, 'Questo giocatore è già stato assegnato su un altro schermo.');
+            }
+        }
+        $payload['history'][] = ['playerId' => $playerId, 'owner' => $owner, 'price' => $price];
+        $payload['undone'] = [];
+
+        return $payload;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function undoAuction(array $payload): array
+    {
+        $last = array_pop($payload['history']);
+        if ($last === null) {
+            throw new \InvalidArgumentException('Non c\'è nulla da annullare.');
+        }
+        $payload['undone'][] = $last;
+
+        return $payload;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function redoAuction(array $payload): array
+    {
+        $last = array_pop($payload['undone']);
+        if ($last === null) {
+            throw new \InvalidArgumentException('Non c\'è nulla da ripristinare.');
+        }
+        $payload['history'][] = $last;
+
+        return $payload;
+    }
+
+    /**
+     * @return array{state: array<string, mixed>, revision: int, updated_at: ?string, user: ?string}
+     */
+    private function auctionSnapshot(AuctionState $stored, ?User $actor = null): array
+    {
         return [
-            'state' => $stored->payload,
+            'state' => is_array($stored->payload) ? $stored->payload : null,
+            'revision' => (int) $stored->revision,
             'updated_at' => $stored->updated_at?->toIso8601String(),
             'user' => $stored->editor?->name ?? $actor?->name,
         ];

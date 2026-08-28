@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['workspace_id', 'profile_id', 'payload', 'updated_by'])]
+#[Fillable(['workspace_id', 'profile_id', 'payload', 'revision', 'updated_by'])]
 class AuctionState extends Model
 {
     /**
