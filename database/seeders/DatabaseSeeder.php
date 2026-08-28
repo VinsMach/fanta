@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Advisor\AdvisorService;
 use App\Advisor\LeagueProfile;
 use App\Models\StoredProfile;
 use App\Models\User;
@@ -82,5 +83,19 @@ class DatabaseSeeder extends Seeder
                 'payload' => $profile->toArray(),
             ],
         );
+
+        if (! config('advisor.seed_dataset')) {
+            return;
+        }
+
+        $result = AdvisorService::forWorkspace($workspace)->generateFromBundledSources($users[0] ?? null);
+        if ($this->command === null) {
+            return;
+        }
+        match ($result['status']) {
+            'generated' => $this->command->info('Dataset creato da data/raw: '.$result['dataset_path']),
+            'exists' => $this->command->comment('Dataset già presente: '.$result['dataset_path']),
+            'missing_sources' => $this->command->warn('Fonti obbligatorie mancanti in data/raw: il dataset non è stato generato.'),
+        };
     }
 }

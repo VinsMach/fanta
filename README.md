@@ -45,8 +45,9 @@ php artisan migrate --seed
 ```
 
 Il seeder crea (o aggiorna) i due account, la lega di default
-«La nostra lega» e il profilo di esempio. I dataset generati restano
-su disco in `data/processed/sala-{id}/`.
+«La nostra lega», il profilo di esempio e, se in `data/raw/` ci sono
+già le fonti obbligatorie, il dataset `auction_data.json`. I JSON
+generati restano su disco in `data/processed/sala-{id}/`.
 
 ## Avvio locale
 
@@ -58,9 +59,10 @@ Apri http://127.0.0.1:8000 per la home pubblica, poi **Accedi**.
 L'app è su `/app`. Ogni campionato ha una lega isolata: profilo,
 fonti e asta live non si mischiano. L'host invita i manager da `/admin`.
 
-Al primo accesso apri **Impostazioni**. Carica il
-`calendario_lega.xlsx` privato, verifica partecipanti e fonti, poi usa
-**Genera dati**. Dataset e simulazioni restano in
+Al primo accesso i listoni e le statistiche in `data/raw/` sono già
+usati. Il `calendario_lega.xlsx` privato resta facoltativo: caricalo
+da **Impostazioni** quando vuoi i partecipanti veri e la simulazione
+di stagione. Dataset e simulazioni stanno in
 `data/processed/sala-{id}/<profile_id>/<season>/`.
 
 Document root in produzione: cartella `public/`. `storage/`,

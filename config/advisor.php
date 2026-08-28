@@ -6,6 +6,7 @@ return [
     'raw_dir' => base_path('data/raw'),
     'default_profile' => resource_path('league/default_profile.json'),
     'identity_overrides' => resource_path('league/identity_overrides.json'),
+    'seed_dataset' => filter_var(env('ADVISOR_SEED_DATASET', true), FILTER_VALIDATE_BOOLEAN),
     'users' => [
         [
             'name' => env('APP_OWNER_NAME', 'Vincenzo'),

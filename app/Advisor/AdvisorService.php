@@ -180,6 +180,42 @@ final class AdvisorService
     }
 
     /**
+     * Build the first auction dataset from files already in data/raw.
+     *
+     * @return array{status: 'generated'|'exists'|'missing_sources', dataset_path: ?string}
+     */
+    public function generateFromBundledSources(?User $actor = null): array
+    {
+        $profile = $this->defaultProfile();
+        $relative = $this->auctionDatasetPath($profile);
+        if (is_file($this->datasetsDir.'/'.$relative)) {
+            return ['status' => 'exists', 'dataset_path' => $relative];
+        }
+        if (! $this->requiredSourcesArePresent($profile)) {
+            return ['status' => 'missing_sources', 'dataset_path' => null];
+        }
+
+        $result = $this->generate($profile, $actor);
+
+        return [
+            'status' => 'generated',
+            'dataset_path' => $result['dataset_path'],
+        ];
+    }
+
+    public function requiredSourcesArePresent(LeagueProfile $profile): bool
+    {
+        $resolver = new SourceResolver($this->rawDir, $this->projectRoot);
+        foreach ([...$profile->currentSources(), ...$profile->historySources()] as $source) {
+            if (($source['required'] ?? true) && $resolver->existingPath($source['path']) === null) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function simulate(LeagueProfile $profile, int $iterations = 1000, int $seed = 202627, ?User $actor = null): array
