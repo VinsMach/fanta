@@ -5,6 +5,7 @@ namespace App\Advisor\Support;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\RichText\RichText;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
+use PhpOffice\PhpSpreadsheet\Shared\File as SpreadsheetTemp;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use RuntimeException;
 
@@ -203,10 +204,65 @@ final class Tabular
 
     private static function openSpreadsheet(string $path): Spreadsheet
     {
-        $reader = IOFactory::createReaderForFile($path);
-        $reader->setReadDataOnly(true);
+        SpreadsheetTemp::setUseUploadTempDirectory(true);
+        $previousTmp = getenv('TMPDIR');
+        putenv('TMPDIR='.self::hostTempDir());
 
-        return $reader->load($path);
+        try {
+            return self::withoutOpenBasedirWarnings(function () use ($path) {
+                $reader = IOFactory::createReaderForFile($path);
+                $reader->setReadDataOnly(true);
+
+                return $reader->load($path);
+            });
+        } finally {
+            if ($previousTmp === false) {
+                putenv('TMPDIR');
+            } else {
+                putenv('TMPDIR='.$previousTmp);
+            }
+        }
+    }
+
+    private static function hostTempDir(): string
+    {
+        $directory = storage_path('app/phpspreadsheet');
+        if (! is_dir($directory) && ! mkdir($directory, 0775, true) && ! is_dir($directory)) {
+            return sys_get_temp_dir();
+        }
+
+        return $directory;
+    }
+
+    /**
+     * Shared hosting open_basedir treats zip-internal paths such as
+     * /xl/tables/table1.xml as filesystem paths. PhpSpreadsheet then
+     * trips file_exists(); Laravel turns that warning into an exception.
+     *
+     * @template TReturn
+     *
+     * @param  callable(): TReturn  $callback
+     * @return TReturn
+     */
+    private static function withoutOpenBasedirWarnings(callable $callback): mixed
+    {
+        $previous = null;
+        $previous = set_error_handler(static function (int $severity, string $message, string $file, int $line) use (&$previous): bool {
+            if (str_contains($message, 'open_basedir')) {
+                return true;
+            }
+            if (is_callable($previous)) {
+                return (bool) $previous($severity, $message, $file, $line);
+            }
+
+            return false;
+        });
+
+        try {
+            return $callback();
+        } finally {
+            restore_error_handler();
+        }
     }
 
     private static function plain(mixed $value): mixed
