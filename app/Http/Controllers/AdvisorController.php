@@ -70,10 +70,14 @@ class AdvisorController extends Controller
             $result = $this->advisor()->generate($profile, $this->actor($request));
         } catch (ProfileRequestException $error) {
             return $this->error(Response::HTTP_BAD_REQUEST, 'invalid_profile', $error->getMessage());
-        } catch (\InvalidArgumentException|\RuntimeException $error) {
-            return $this->error(Response::HTTP_UNPROCESSABLE_ENTITY, 'invalid_source_data', $error->getMessage());
-        } catch (\Throwable) {
-            return $this->error(Response::HTTP_INTERNAL_SERVER_ERROR, 'generation_failed', 'Generation failed.');
+        } catch (\Throwable $error) {
+            report($error);
+
+            return $this->error(
+                Response::HTTP_UNPROCESSABLE_ENTITY,
+                'invalid_source_data',
+                $this->publicErrorMessage($error, 'Generazione non riuscita.'),
+            );
         }
 
         return response()->json($result);
@@ -87,8 +91,14 @@ class AdvisorController extends Controller
             $profile = $this->advisor()->resolveProfile($request->all());
         } catch (ProfileRequestException $error) {
             return $this->error(Response::HTTP_BAD_REQUEST, 'invalid_profile', $error->getMessage());
-        } catch (\InvalidArgumentException|\RuntimeException $error) {
-            return $this->error(Response::HTTP_UNPROCESSABLE_ENTITY, 'invalid_source_data', $error->getMessage());
+        } catch (\Throwable $error) {
+            report($error);
+
+            return $this->error(
+                Response::HTTP_UNPROCESSABLE_ENTITY,
+                'invalid_source_data',
+                $this->publicErrorMessage($error, 'Simulazione non riuscita.'),
+            );
         }
         $iterations = $request->integer('iterations', 1000);
         $seed = $request->integer('seed', 202627);
@@ -97,10 +107,14 @@ class AdvisorController extends Controller
         }
         try {
             return response()->json($this->advisor()->simulate($profile, $iterations, $seed, $this->actor($request)));
-        } catch (\InvalidArgumentException|\RuntimeException $error) {
-            return $this->error(Response::HTTP_UNPROCESSABLE_ENTITY, 'invalid_source_data', $error->getMessage());
-        } catch (\Throwable) {
-            return $this->error(Response::HTTP_INTERNAL_SERVER_ERROR, 'simulation_failed', 'Simulation failed.');
+        } catch (\Throwable $error) {
+            report($error);
+
+            return $this->error(
+                Response::HTTP_UNPROCESSABLE_ENTITY,
+                'invalid_source_data',
+                $this->publicErrorMessage($error, 'Simulazione non riuscita.'),
+            );
         }
     }
 
@@ -146,8 +160,9 @@ class AdvisorController extends Controller
         }
     }
 
-    public function dataset(string $path): JsonResponse
+    public function dataset(string $profile, string $season, string $file): JsonResponse
     {
+        $path = $profile.'/'.$season.'/'.$file;
         try {
             $fullPath = $this->advisor()->datasetPath($path);
         } catch (\InvalidArgumentException $error) {
@@ -230,6 +245,13 @@ class AdvisorController extends Controller
         $user = $request->user();
 
         return $user instanceof User ? $user : null;
+    }
+
+    private function publicErrorMessage(\Throwable $error, string $fallback): string
+    {
+        $message = trim($error->getMessage());
+
+        return $message !== '' ? $message : $fallback;
     }
 
     private function error(int $status, string $code, string $message): JsonResponse

@@ -398,7 +398,15 @@ final class AdvisorService
         if ($calendarPath === null) {
             return $profile;
         }
-        $calendar = LeagueCalendar::load($calendarPath, $profile->profileId());
+        try {
+            $calendar = LeagueCalendar::load($calendarPath, $profile->profileId());
+        } catch (\Throwable $error) {
+            if (($source['required'] ?? false) === false) {
+                return $profile;
+            }
+
+            throw $error;
+        }
         $teams = $calendar['teams'];
         $userTeam = in_array($profile->participants()['user_team'], $teams, true)
             ? $profile->participants()['user_team']

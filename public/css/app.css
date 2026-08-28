@@ -813,6 +813,10 @@
   background: var(--input);
   font: inherit;
 }
+.ls-field input:read-only {
+  color: var(--muted);
+  cursor: default;
+}
 .ls-field input:focus,
 .ls-field select:focus,
 .ls-source input:focus,

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Support\Facades\File;
 use Tests\TestCase;
 
 class AdvisorApiTest extends TestCase
@@ -21,7 +22,7 @@ class AdvisorApiTest extends TestCase
 
     public function test_unknown_dataset_returns_not_found(): void
     {
-        $this->getJson('/api/datasets/missing/auction_data.json')
+        $this->getJson('/api/datasets/missing/2026-27/auction_data.json')
             ->assertNotFound()
             ->assertJsonPath('error.code', 'dataset_not_found');
     }
@@ -66,5 +67,73 @@ class AdvisorApiTest extends TestCase
         $this->getJson('/api/auction-state/example-2026-27')
             ->assertOk()
             ->assertJsonPath('state.teams.1.name', 'Squadra 2');
+    }
+
+    public function test_generate_returns_the_real_error_instead_of_a_generic_500(): void
+    {
+        $out = $this->tempDatasetDir();
+        $profile = $this->defaultProfile();
+        foreach ($profile['current_sources'] as &$source) {
+            if ($source['name'] === 'player_list') {
+                $source['path'] = base_path('README.md');
+            }
+        }
+        unset($source);
+
+        try {
+            $response = $this->postJson('/api/generate', ['profile' => $profile]);
+            $response->assertStatus(422)->assertJsonPath('error.code', 'invalid_source_data');
+            $this->assertNotSame('Generation failed.', $response->json('error.message'));
+            $this->assertNotSame('', (string) $response->json('error.message'));
+        } finally {
+            File::deleteDirectory($out);
+        }
+    }
+
+    public function test_generate_builds_dataset_for_a_custom_profile_id(): void
+    {
+        $out = $this->tempDatasetDir();
+        $profile = $this->defaultProfile();
+        $profile['profile_id'] = 'test-mm-27';
+        foreach ($profile['current_sources'] as &$source) {
+            if ($source['name'] === 'league_calendar') {
+                $source['path'] = base_path('README.md');
+                $source['required'] = false;
+            }
+        }
+        unset($source);
+
+        try {
+            $this->postJson('/api/generate', ['profile' => $profile])
+                ->assertOk()
+                ->assertJsonPath('profile_id', 'test-mm-27')
+                ->assertJsonPath('dataset_path', 'test-mm-27/2026-27/auction_data.json');
+
+            $this->getJson('/api/datasets/test-mm-27/2026-27/auction_data.json')
+                ->assertOk()
+                ->assertJsonPath('meta.profile.profile_id', 'test-mm-27');
+            $this->getJson('/api/datasets/test-mm-27/2026-27/season_simulation.json')
+                ->assertNotFound()
+                ->assertJsonPath('error.code', 'dataset_not_found');
+        } finally {
+            File::deleteDirectory($out);
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function defaultProfile(): array
+    {
+        return json_decode((string) file_get_contents(resource_path('league/default_profile.json')), true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    private function tempDatasetDir(): string
+    {
+        $out = storage_path('framework/testing/datasets-'.uniqid());
+        File::ensureDirectoryExists($out);
+        config(['advisor.datasets_dir' => $out]);
+
+        return $out;
     }
 }

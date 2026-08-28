@@ -478,6 +478,7 @@ export function LeagueSettings({
           min={options.min}
           step={options.step}
           disabled={options.disabled}
+          readOnly={options.readOnly}
           title={options.title}
           onChange={(event) =>
             update(
@@ -680,7 +681,11 @@ export function LeagueSettings({
           <span>01</span> Identità e dati
         </legend>
         <div className="ls-grid">
-          {input("ID profilo", ["profile_id"], { required: true })}
+          {input("ID profilo", ["profile_id"], {
+            required: true,
+            readOnly: true,
+            title: "Identificativo interno: non cambiarlo. Per la tua lega usa il nome qui sotto.",
+          })}
           {input("Nome del profilo", ["name"], { required: true })}
           {input("Stagione", ["season", "season"], { required: true })}
           <label className="ls-field">

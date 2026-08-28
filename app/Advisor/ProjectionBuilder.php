@@ -58,7 +58,7 @@ final class ProjectionBuilder
     {
         $config ??= new ModelConfig;
         $config = new ModelConfig(
-            seasonDays: $profile->season()['serie_a_matchdays'],
+            seasonDays: (int) $profile->season()['serie_a_matchdays'],
             historyWeights: $config->historyWeights,
             europeanRotationDiscount: $config->europeanRotationDiscount,
             defaultStd: $config->defaultStd,
@@ -360,10 +360,13 @@ final class ProjectionBuilder
                 'assunzioni' => '75 minuti per voto; disponibilita da status e storico; malus portieri incluso; lineup auto nel simulatore',
             ],
         ];
+        $target = $output.'/auction_data.json';
+        $temporary = $target.'.tmp';
         file_put_contents(
-            $output.'/auction_data.json',
+            $temporary,
             json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
         );
+        rename($temporary, $target);
 
         return $payload;
     }
@@ -375,8 +378,9 @@ final class ProjectionBuilder
     private function loadRaw(LeagueProfile $profile, SourceResolver $resolver, array $sources): array
     {
         $listonePath = $resolver->required($sources, 'player_list', 'listone_2026_27.xlsx');
-        $listone = Tabular::excelRows($listonePath, 'Tutti', 2);
-        $ceduti = Tabular::excelRows($listonePath, 'Ceduti', 2);
+        $listoneBook = Tabular::excelBook($listonePath, ['Tutti', 'Ceduti'], 2);
+        $listone = $listoneBook['Tutti'];
+        $ceduti = $listoneBook['Ceduti'];
         Tabular::requireColumns($listone, self::LISTONE_COLUMNS, 'listone');
         $ids = array_map(fn ($row) => $row['Id'], $listone);
         if (in_array(null, $ids, true) || count($ids) !== count(array_unique($ids))) {
@@ -422,42 +426,54 @@ final class ProjectionBuilder
     private function loadCanonicalLeagueCalendar(LeagueProfile $profile, SourceResolver $resolver, array $sources): ?array
     {
         $declared = $sources['league_calendar'] ?? null;
+        $required = (bool) ($declared['required'] ?? false);
         if ($declared && ! $resolver->existingPath($declared['path'])) {
             return null;
         }
-        $source = $declared ? $resolver->resolve($declared) : $this->rawDir.'/calendario_lega.json';
-        if (! is_file($source)) {
-            $legacy = $this->rawDir.'/calendario_lega.xlsx';
-            if (! is_file($legacy)) {
-                throw new \RuntimeException("Missing league fixture file: {$legacy}");
+        try {
+            $source = $declared ? $resolver->resolve($declared) : $this->rawDir.'/calendario_lega.json';
+            if (! is_file($source)) {
+                $legacy = $this->rawDir.'/calendario_lega.xlsx';
+                if (! is_file($legacy)) {
+                    if (! $required) {
+                        return null;
+                    }
+                    throw new \RuntimeException("Missing league fixture file: {$legacy}");
+                }
+                $calendar = LeagueCalendar::preprocessLegacyCalendar($legacy, $profile->profileId());
+            } else {
+                $calendar = LeagueCalendar::load($source, $profile->profileId());
             }
-            $calendar = LeagueCalendar::preprocessLegacyCalendar($legacy, $profile->profileId());
-        } else {
-            $calendar = LeagueCalendar::load($source, $profile->profileId());
-        }
-        $expected = $profile->participants()['team_names'];
-        if (array_diff($calendar['teams'], $expected) !== [] || array_diff($expected, $calendar['teams']) !== []) {
-            throw new \InvalidArgumentException('league calendar teams must match profile participants');
-        }
-        if (count($calendar['matchdays']) !== $profile->season()['fantasy_matchdays']) {
-            throw new \InvalidArgumentException('league calendar matchdays must match profile fantasy_matchdays');
-        }
-        usort($calendar['matchdays'], fn ($a, $b) => $a['number'] <=> $b['number']);
-        $numbers = array_column($calendar['matchdays'], 'number');
-        if ($numbers !== range(1, $profile->season()['fantasy_matchdays'])) {
-            throw new \InvalidArgumentException('league calendar matchdays must be consecutive starting at 1');
-        }
-        foreach ($calendar['matchdays'] as $index => &$day) {
-            $day['serie_a_matchday'] = $profile->season()['fantasy_start_matchday'] + $index;
-        }
+            $expected = $profile->participants()['team_names'];
+            if (array_diff($calendar['teams'], $expected) !== [] || array_diff($expected, $calendar['teams']) !== []) {
+                throw new \InvalidArgumentException('league calendar teams must match profile participants');
+            }
+            if (count($calendar['matchdays']) !== $profile->season()['fantasy_matchdays']) {
+                throw new \InvalidArgumentException('league calendar matchdays must match profile fantasy_matchdays');
+            }
+            usort($calendar['matchdays'], fn ($a, $b) => $a['number'] <=> $b['number']);
+            $numbers = array_column($calendar['matchdays'], 'number');
+            if ($numbers !== range(1, $profile->season()['fantasy_matchdays'])) {
+                throw new \InvalidArgumentException('league calendar matchdays must be consecutive starting at 1');
+            }
+            foreach ($calendar['matchdays'] as $index => &$day) {
+                $day['serie_a_matchday'] = $profile->season()['fantasy_start_matchday'] + $index;
+            }
 
-        return [
-            ...$calendar,
-            'teams' => $expected,
-            'participants_count' => count($expected),
-            'league_id' => $profile->profileId(),
-            'matchdays' => $calendar['matchdays'],
-        ];
+            return [
+                ...$calendar,
+                'teams' => $expected,
+                'participants_count' => count($expected),
+                'league_id' => $profile->profileId(),
+                'matchdays' => $calendar['matchdays'],
+            ];
+        } catch (\Throwable $error) {
+            if (! $required) {
+                return null;
+            }
+
+            throw $error;
+        }
     }
 
     /**
