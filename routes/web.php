@@ -37,6 +37,9 @@ Route::middleware('auth')->group(function () {
             Route::get('/auction-state/{profile}', [AdvisorController::class, 'showAuction']);
             Route::put('/auction-state/{profile}', [AdvisorController::class, 'saveAuction']);
             Route::post('/auction-state/{profile}/events', [AdvisorController::class, 'applyAuction']);
+            Route::post('/updates/sosfanta-formations/check', [AdvisorController::class, 'checkFormationUpdates']);
+            Route::post('/updates/sosfanta-formations/status', [AdvisorController::class, 'formationUpdateStatus']);
+            Route::post('/updates/sosfanta-formations/accept', [AdvisorController::class, 'acceptFormationUpdates']);
             Route::get('/datasets/manifest', [AdvisorController::class, 'manifest']);
             Route::get('/datasets/{profile}/{season}/{file}', [AdvisorController::class, 'dataset'])
                 ->where('file', '[A-Za-z0-9._-]+\\.json');

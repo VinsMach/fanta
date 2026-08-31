@@ -3,6 +3,7 @@
 return [
     'datasets_dir' => base_path('data/processed'),
     'uploads_dir' => base_path('data/uploads'),
+    'updates_dir' => base_path('data/updates'),
     'raw_dir' => base_path('data/raw'),
     'default_profile' => resource_path('league/default_profile.json'),
     'identity_overrides' => resource_path('league/identity_overrides.json'),

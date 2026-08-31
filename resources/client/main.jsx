@@ -2,6 +2,7 @@ import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import RandomAuctionView from "./random-auction.jsx";
 import { LeagueSettings } from "./league-settings.jsx";
+import { FormationUpdates } from "./updates.jsx";
 import { normalizeRules } from "./league-rules.js";
 import { activeNominationRole } from "./auction-nomination.js";
 import {
@@ -214,6 +215,7 @@ function App() {
     ["players", "Giocatori"],
     ["teams", "Squadre"],
     ["setpieces", "Piazzati"],
+    ["updates", "Formazioni"],
     ["simulation", "Simulazione"],
     ["auction", "Asta live"],
     ["settings", "Impostazioni"],
@@ -339,6 +341,9 @@ function App() {
       )}
       {view === "setpieces" && (
         <SetPiecesView data={data} openPlayer={openPlayer} />
+      )}
+      {view === "updates" && (
+        <FormationUpdates profile={profile} apiBase={apiBase} />
       )}
       {view === "simulation" && (
           <SeasonView
@@ -1311,8 +1316,10 @@ function Auction({ data, openPlayer, rules, profileId }) {
     return () => clearTimeout(handle);
   }, [state, storageKey, activeProfileId]);
   useEffect(() => {
-    const poll = window.setInterval(async () => {
-      if (document.hidden) return;
+    let inFlight = false;
+    const pull = async () => {
+      if (document.hidden || inFlight) return;
+      inFlight = true;
       try {
         const remote = await loadAuctionState(activeProfileId);
         if (!remote?.state) return;
@@ -1322,9 +1329,18 @@ function Auction({ data, openPlayer, rules, profileId }) {
         applyServerAuction(remote);
       } catch {
         /* keep the local board if polling fails */
+      } finally {
+        inFlight = false;
       }
-    }, 4000);
-    return () => window.clearInterval(poll);
+    };
+    const poll = window.setInterval(pull, 1500);
+    document.addEventListener("visibilitychange", pull);
+    window.addEventListener("focus", pull);
+    return () => {
+      window.clearInterval(poll);
+      document.removeEventListener("visibilitychange", pull);
+      window.removeEventListener("focus", pull);
+    };
   }, [storageKey, rulesSignature, activeProfileId]);
   useEffect(() => {
     worker.current = new Worker("/js/simulation.worker.js", { type: "module" });

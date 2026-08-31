@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Advisor\AdvisorService;
 use App\Advisor\AuctionConflictException;
 use App\Advisor\ProfileRequestException;
+use App\Advisor\SosFanta\SosFantaException;
 use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Http\JsonResponse;
@@ -232,6 +233,56 @@ class AdvisorController extends Controller
             return $this->error(Response::HTTP_BAD_REQUEST, $code, $error->getMessage());
         } catch (\Throwable) {
             return $this->error(Response::HTTP_INTERNAL_SERVER_ERROR, 'storage_error', 'The auction event could not be applied.');
+        }
+    }
+
+    public function checkFormationUpdates(Request $request): JsonResponse
+    {
+        set_time_limit(60);
+
+        return $this->formationUpdateResponse(function () use ($request) {
+            return $this->advisor()->checkFormationUpdates($this->advisor()->resolveProfile($request->all()));
+        }, 'update_check_failed', 'Il controllo delle formazioni SOS Fanta non è riuscito.');
+    }
+
+    public function formationUpdateStatus(Request $request): JsonResponse
+    {
+        return $this->formationUpdateResponse(function () use ($request) {
+            return $this->advisor()->formationUpdateStatus($this->advisor()->resolveProfile($request->all()));
+        }, 'snapshot_unavailable', 'Lo snapshot delle formazioni non è disponibile.');
+    }
+
+    public function acceptFormationUpdates(Request $request): JsonResponse
+    {
+        $contentHash = $request->input('content_hash', '');
+        if (! is_string($contentHash)) {
+            return $this->error(Response::HTTP_BAD_REQUEST, 'invalid_snapshot_hash', 'Lo hash dello snapshot deve essere una stringa.');
+        }
+
+        return $this->formationUpdateResponse(function () use ($request, $contentHash) {
+            return $this->advisor()->acceptFormationUpdates($this->advisor()->resolveProfile($request->all()), $contentHash);
+        }, 'snapshot_unavailable', 'Lo snapshot delle formazioni non è disponibile.');
+    }
+
+    /**
+     * @param  callable(): array<string, mixed>  $callback
+     */
+    private function formationUpdateResponse(callable $callback, string $code, string $fallback): JsonResponse
+    {
+        try {
+            return response()->json($callback());
+        } catch (ProfileRequestException $error) {
+            return $this->error(Response::HTTP_BAD_REQUEST, 'invalid_profile', $error->getMessage());
+        } catch (SosFantaException $error) {
+            $status = str_contains($error->getMessage(), 'raggiungibile') || str_contains($error->getMessage(), 'HTTP')
+                ? Response::HTTP_BAD_GATEWAY
+                : Response::HTTP_UNPROCESSABLE_ENTITY;
+
+            return $this->error($status, $code, $error->getMessage() !== '' ? $error->getMessage() : $fallback);
+        } catch (\Throwable $error) {
+            report($error);
+
+            return $this->error(Response::HTTP_INTERNAL_SERVER_ERROR, 'storage_error', $fallback);
         }
     }
 

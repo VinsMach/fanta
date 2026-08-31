@@ -2,6 +2,7 @@
 
 namespace App\Advisor;
 
+use App\Advisor\SosFanta\FormationUpdates;
 use App\Models\AdvisorActivity;
 use App\Models\AuctionState;
 use App\Models\StoredProfile;
@@ -36,6 +37,7 @@ final class AdvisorService
     public function __construct(
         private readonly string $datasetsDir,
         private readonly string $uploadsDir,
+        private readonly string $updatesDir,
         private readonly string $rawDir,
         private readonly string $projectRoot,
         private readonly string $defaultProfilePath,
@@ -50,6 +52,7 @@ final class AdvisorService
         return new self(
             rtrim((string) config('advisor.datasets_dir'), '/').'/'.$key,
             rtrim((string) config('advisor.uploads_dir'), '/').'/'.$key,
+            rtrim((string) config('advisor.updates_dir'), '/').'/'.$key,
             (string) config('advisor.raw_dir'),
             base_path(),
             (string) config('advisor.default_profile'),
@@ -178,6 +181,51 @@ final class AdvisorService
             'dataset_path' => $path,
             'dataset_manifest' => $this->datasetManifest(),
         ];
+    }
+
+    /**
+     * @param  callable(string): string|null  $fetcher
+     * @return array<string, mixed>
+     */
+    public function checkFormationUpdates(LeagueProfile $profile, mixed $fetcher = null): array
+    {
+        $this->ensureDirectories();
+
+        return $this->formationUpdates($fetcher)->check($profile);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function formationUpdateStatus(LeagueProfile $profile): array
+    {
+        $this->ensureDirectories();
+
+        return $this->formationUpdates()->status($profile);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function acceptFormationUpdates(LeagueProfile $profile, string $contentHash): array
+    {
+        $this->ensureDirectories();
+
+        return $this->formationUpdates()->accept($profile, $contentHash);
+    }
+
+    /**
+     * @param  callable(string): string|null  $fetcher
+     */
+    public function formationUpdates(mixed $fetcher = null): FormationUpdates
+    {
+        return new FormationUpdates(
+            $this->updatesDir,
+            $this->rawDir,
+            $this->projectRoot,
+            $this->identityOverridesPath,
+            $fetcher,
+        );
     }
 
     /**
@@ -663,7 +711,7 @@ final class AdvisorService
 
     private function ensureDirectories(): void
     {
-        foreach ([$this->datasetsDir, $this->uploadsDir] as $directory) {
+        foreach ([$this->datasetsDir, $this->uploadsDir, $this->updatesDir] as $directory) {
             if (! is_dir($directory) && ! mkdir($directory, 0775, true) && ! is_dir($directory)) {
                 throw new \RuntimeException("Unable to write {$directory}");
             }
