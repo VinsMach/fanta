@@ -40,6 +40,8 @@ npm install esbuild preact --silent
   echo
   cat "$root/resources/client/updates.css"
   echo
+  cat "$root/resources/client/injuries.css"
+  echo
   cat "$root/resources/client/overrides.css"
   echo
 } > "$root/public/css/app.css"

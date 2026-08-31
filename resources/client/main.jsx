@@ -27,6 +27,12 @@ import {
   seasonSimulationPath,
 } from "./profile-client.js";
 import { createRoleValuation, sourceFvm } from "./player-valuation.js";
+import {
+  isPlayerInjured,
+  loadPlayerInjuries,
+  savePlayerInjuries,
+  withPlayerInjury,
+} from "./player-injuries.js";
 
 const ROLE_LABELS = {
   P: "Portieri",
@@ -35,7 +41,7 @@ const ROLE_LABELS = {
   A: "Attaccanti",
 };
 const formatTier = (tier) =>
-  tier ? tier.replaceAll("_", " ") : "NON CLASSIFICATO";
+  tier && tier !== "INFORTUNATO" ? tier.replaceAll("_", " ") : "NON CLASSIFICATO";
 const statusClass = (status) =>
   ({ TITOLARE: "good", BALLOTTAGGIO: "caution", RISERVA: "muted" })[status] ||
   "muted";
@@ -319,6 +325,7 @@ function App() {
       {view === "overview" && (
         <Overview
           data={data}
+          profileId={profile?.profile_id}
           openPlayer={openPlayer}
           openTeam={(team) => navigate("teams", { team })}
         />
@@ -567,7 +574,22 @@ function SimulationRunButton({ onRerun, isSimulating, status }) {
   );
 }
 
-function Overview({ data, openPlayer, openTeam }) {
+function Overview({ data, profileId, openPlayer, openTeam }) {
+  const workspaceId = Number(window.APP_WORKSPACE_ID) || "sala";
+  const [injuries, setInjuries] = useState(() =>
+    loadPlayerInjuries(profileId, workspaceId),
+  );
+  const [injuryManagerOpen, setInjuryManagerOpen] = useState(false);
+  const [injuryQuery, setInjuryQuery] = useState("");
+  const [injuryWarning, setInjuryWarning] = useState("");
+
+  useEffect(() => {
+    setInjuries(loadPlayerInjuries(profileId, workspaceId));
+    setInjuryManagerOpen(false);
+    setInjuryQuery("");
+    setInjuryWarning("");
+  }, [profileId, workspaceId]);
+
   const roleCounts = Object.keys(ROLE_LABELS).map((role) => ({
     role,
     count: data.players.filter((p) => p.ruolo === role).length,
@@ -578,9 +600,16 @@ function Overview({ data, openPlayer, openTeam }) {
     )
     .sort((a, b) => b.fvm_scaled - a.fvm_scaled)
     .slice(0, 8);
-  const injury = data.players.filter(
-    (p) => p.guida_asta_fascia === "INFORTUNATO",
-  );
+  const injury = data.players.filter((p) => isPlayerInjured(injuries, p.id));
+  const setPlayerInjured = (playerId, value) => {
+    const next = withPlayerInjury(injuries, playerId, value);
+    setInjuries(next);
+    setInjuryWarning(
+      savePlayerInjuries(profileId, next, workspaceId)
+        ? ""
+        : "Stato non salvato: la memoria del browser non è disponibile.",
+    );
+  };
   return (
     <>
       <section className="hero">
@@ -660,7 +689,12 @@ function Overview({ data, openPlayer, openTeam }) {
               <span className="eyebrow">DA MONITORARE</span>
               <h2>Infortunati</h2>
             </div>
-            <span className="count">{injury.length}</span>
+            <div className="overview-card-actions">
+              <span className="count">{injury.length}</span>
+              <button type="button" onClick={() => setInjuryManagerOpen(true)}>
+                Gestisci
+              </button>
+            </div>
           </div>
           <div className="watch-list">
             {injury.length ? (
@@ -675,7 +709,10 @@ function Overview({ data, openPlayer, openTeam }) {
                 </button>
               ))
             ) : (
-              <p>Nessun infortunato classificato.</p>
+              <p>
+                Usa Gestisci per aggiungere un avviso senza modificare valori o
+                consigli d'asta.
+              </p>
             )}
           </div>
         </div>
@@ -700,7 +737,143 @@ function Overview({ data, openPlayer, openTeam }) {
           ))}
         </div>
       </section>
+      <InjuryManager
+        open={injuryManagerOpen}
+        onClose={() => setInjuryManagerOpen(false)}
+        players={data.players}
+        injured={injury}
+        injuries={injuries}
+        query={injuryQuery}
+        setQuery={setInjuryQuery}
+        setPlayerInjured={setPlayerInjured}
+        warning={injuryWarning}
+      />
     </>
+  );
+}
+
+function InjuryManager({
+  open,
+  onClose,
+  players,
+  injured,
+  injuries,
+  query,
+  setQuery,
+  setPlayerInjured,
+  warning,
+}) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+  const normalizedQuery = query.trim().toLocaleLowerCase("it");
+  const matches = normalizedQuery
+    ? players
+        .filter((player) =>
+          `${player.nome} ${player.squadra}`
+            .toLocaleLowerCase("it")
+            .includes(normalizedQuery),
+        )
+        .sort((a, b) => a.nome.localeCompare(b.nome, "it"))
+        .slice(0, 30)
+    : [];
+
+  return (
+    <div className="injury-overlay" onClick={onClose}>
+      <div
+        className="injury-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="injury-manager-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="injury-sheet-title">
+          <div>
+            <span className="eyebrow">DA MONITORARE</span>
+            <h2 id="injury-manager-title">Infortunati</h2>
+          </div>
+          <button type="button" onClick={onClose}>
+            Chiudi
+          </button>
+        </div>
+        <div className="injury-manager-note">
+          <strong>Solo promemoria</strong>
+          <p>
+            Questo stato appare nella Home e non modifica valori, fasce o
+            consigli d'asta. Viene salvato solo in questo browser.
+          </p>
+        </div>
+        <label className="injury-search">
+          <span>Cerca giocatore</span>
+          <input
+            type="search"
+            value={query}
+            placeholder="Nome o squadra"
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+        </label>
+        {warning ? <p className="injury-manager-warning">{warning}</p> : null}
+        {normalizedQuery ? (
+          <InjuryPlayerList
+            title="Risultati"
+            players={matches}
+            injuries={injuries}
+            setPlayerInjured={setPlayerInjured}
+            empty="Nessun giocatore trovato."
+          />
+        ) : null}
+        <InjuryPlayerList
+          title={`Segnalati (${injured.length})`}
+          players={injured}
+          injuries={injuries}
+          setPlayerInjured={setPlayerInjured}
+          empty="Nessun giocatore segnalato. Cerca un giocatore per iniziare."
+        />
+      </div>
+    </div>
+  );
+}
+
+function InjuryPlayerList({ title, players, injuries, setPlayerInjured, empty }) {
+  return (
+    <div className="injury-list">
+      <div className="injury-list-title">
+        <h3>{title}</h3>
+      </div>
+      {players.length ? (
+        <div className="injury-list-rows">
+          {players.map((player) => {
+            const marked = isPlayerInjured(injuries, player.id);
+            return (
+              <div className="injury-manager-row" key={player.id}>
+                <span className={"role " + player.ruolo}>{player.ruolo}</span>
+                <span>
+                  <strong>{player.nome}</strong>
+                  <small>{player.squadra}</small>
+                </span>
+                <button
+                  type="button"
+                  className={`btn${marked ? " danger" : ""}`}
+                  aria-pressed={marked}
+                  onClick={() => setPlayerInjured(player.id, !marked)}
+                >
+                  {marked ? "Segna disponibile" : "Segna infortunato"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="injury-list-empty">{empty}</p>
+      )}
+    </div>
   );
 }
 

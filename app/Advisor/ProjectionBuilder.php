@@ -81,18 +81,7 @@ final class ProjectionBuilder
         $guideSource = $sources['auction_guide'] ?? null;
         $guidePath = $guideSource ? $resolver->resolve($guideSource) : $this->rawDir.'/guide_asta_sosfanta.csv';
         $guide = is_file($guidePath) ? Tabular::csvRows($guidePath) : [];
-        $guideById = [];
-        $listoneIds = array_column($listone, 'Id');
-        foreach ($guide as $entry) {
-            $id = (int) $entry['id_fantacalcio'];
-            if (isset($guideById[$id])) {
-                throw new \InvalidArgumentException('guide_asta_sosfanta: IDs must be unique and present in the listone');
-            }
-            if (! in_array($id, $listoneIds, false) && ! in_array($id, array_map('intval', $listoneIds), true)) {
-                throw new \InvalidArgumentException('guide_asta_sosfanta: IDs must be unique and present in the listone');
-            }
-            $guideById[$id] = $entry;
-        }
+        $guideById = self::activeAuctionGuide($guide, $listone);
         $cedutiIds = array_map(fn ($row) => (int) $row['Id'], array_filter($ceduti, fn ($row) => $row['Id'] !== null));
         $listone = array_values(array_filter($listone, fn ($row) => ! in_array((int) $row['Id'], $cedutiIds, true)));
         $overrides = $this->loadIdentityOverrides();
@@ -246,10 +235,10 @@ final class ProjectionBuilder
                 'fvm_original' => round((float) $player['FVM'], 2),
                 'fvm_scaled' => round((float) $player['FVM'] * 0.75, 2),
                 'guida_asta_fascia' => $guideById[$playerId]['fascia'] ?? null,
-                'disponibilita' => [
+                'disponibilita' => Tabular::jsonSafe([
                     'status' => $status ?? 'NON_CLASSIFICATO',
                     'nota' => $starterEntry['note'] ?? null,
-                ],
+                ]),
                 'storico' => $historical,
                 'proiezione' => [
                     'p_gioca' => round($pPlay, 4),
@@ -364,11 +353,44 @@ final class ProjectionBuilder
         $temporary = $target.'.tmp';
         file_put_contents(
             $temporary,
-            json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+            json_encode(Tabular::jsonSafe($payload), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
         );
         rename($temporary, $target);
 
         return $payload;
+    }
+
+    /**
+     * Keep optional guide enrichment only for current listone players.
+     * INFORTUNATO is a warning, not an auction tier.
+     *
+     * @param  list<array<string, mixed>>  $guide
+     * @param  list<array<string, mixed>>  $listone
+     * @return array<int, array<string, mixed>>
+     */
+    public static function activeAuctionGuide(array $guide, array $listone): array
+    {
+        $listoneIds = [];
+        foreach ($listone as $row) {
+            $listoneIds[(int) $row['Id']] = true;
+        }
+        $guideById = [];
+        foreach ($guide as $entry) {
+            $id = (int) ($entry['id_fantacalcio'] ?? 0);
+            $fascia = strtoupper(trim((string) ($entry['fascia'] ?? '')));
+            if ($fascia === 'INFORTUNATO') {
+                continue;
+            }
+            if (isset($guideById[$id])) {
+                throw new \InvalidArgumentException('guide_asta_sosfanta: IDs must be unique and present in the listone');
+            }
+            if (! isset($listoneIds[$id])) {
+                throw new \InvalidArgumentException('guide_asta_sosfanta: IDs must be unique and present in the listone');
+            }
+            $guideById[$id] = $entry;
+        }
+
+        return $guideById;
     }
 
     /**

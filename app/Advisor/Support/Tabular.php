@@ -75,6 +75,9 @@ final class Tabular
             if ($headers === false) {
                 return [];
             }
+            if (isset($headers[0]) && str_starts_with((string) $headers[0], "\xEF\xBB\xBF")) {
+                $headers[0] = substr((string) $headers[0], 3);
+            }
             $headers = array_map(fn ($value) => trim((string) $value), $headers);
             $rows = [];
             while (($data = fgetcsv($handle)) !== false) {
@@ -111,10 +114,33 @@ final class Tabular
         }
     }
 
+    /**
+     * Replace non-finite floats so json_encode never emits invalid JSON.
+     */
+    public static function jsonSafe(mixed $value): mixed
+    {
+        if (is_float($value) && ! is_finite($value)) {
+            return null;
+        }
+        if (is_array($value)) {
+            $clean = [];
+            foreach ($value as $key => $item) {
+                $clean[$key] = self::jsonSafe($item);
+            }
+
+            return $clean;
+        }
+
+        return $value;
+    }
+
     public static function cell(mixed $value): mixed
     {
         $value = self::plain($value);
         if ($value === null || $value === '') {
+            return null;
+        }
+        if (is_float($value) && ! is_finite($value)) {
             return null;
         }
         if (is_string($value)) {

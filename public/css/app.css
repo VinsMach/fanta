@@ -1401,6 +1401,155 @@
   }
 }
 
+.overview-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.injury-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: end center;
+  padding: 16px;
+  background: rgba(10, 14, 11, 0.72);
+}
+.injury-sheet {
+  width: min(560px, 100%);
+  max-height: min(88vh, 720px);
+  overflow: auto;
+  background: #151d18;
+  border: 1px solid #3c4a41;
+  border-radius: 12px;
+  padding: 20px;
+}
+.injury-sheet-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.injury-sheet-title h2 {
+  margin: 4px 0 0;
+  font-size: 22px;
+  letter-spacing: -0.03em;
+}
+.injury-sheet-title button {
+  border: 0;
+  background: transparent;
+  color: #bce785;
+  font-weight: 700;
+}
+.injury-manager-note {
+  padding: 12px;
+  margin-bottom: 16px;
+  border: 1px solid #8a7a3a;
+  border-radius: 8px;
+  background: #2a2718;
+}
+.injury-manager-note strong {
+  color: #ffdf8f;
+  font-size: 13px;
+}
+.injury-manager-note p {
+  margin: 6px 0 0;
+  color: #c5cbb8;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.injury-search {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.injury-search > span,
+.injury-list-title h3 {
+  color: #aab7aa;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.injury-search input {
+  border: 1px solid #536358;
+  background: #18221d;
+  color: #eef4ec;
+  border-radius: 6px;
+  padding: 10px;
+}
+.injury-manager-warning {
+  color: #d38372;
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+.injury-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+.injury-list-rows {
+  overflow: hidden;
+  border: 1px solid #3c4a41;
+  border-radius: 8px;
+}
+.injury-manager-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+  padding: 12px;
+  background: #151d18;
+}
+.injury-manager-row + .injury-manager-row {
+  border-top: 1px solid #2e3d33;
+}
+.injury-manager-row > span {
+  display: grid;
+  min-width: 0;
+}
+.injury-manager-row strong,
+.injury-manager-row small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.injury-manager-row small,
+.injury-list-empty {
+  color: #98a698;
+  font-size: 12px;
+}
+.injury-manager-row .btn {
+  grid-column: 1 / -1;
+  border: 1px solid #56665a;
+  background: #1c2820;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-weight: 700;
+}
+.injury-manager-row .btn.danger {
+  border-color: #d38372;
+  background: #402923;
+}
+.injury-list-empty {
+  padding: 16px;
+  border: 1px dashed #3c4a41;
+  border-radius: 8px;
+  text-align: center;
+}
+@media (min-width: 560px) {
+  .injury-overlay {
+    place-items: center;
+  }
+  .injury-manager-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .injury-manager-row .btn {
+    grid-column: auto;
+  }
+}
+
 .auction-advice {
   align-items: center !important;
 }
