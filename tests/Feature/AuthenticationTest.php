@@ -14,9 +14,9 @@ class AuthenticationTest extends TestCase
             ->assertOk()
             ->assertSee('Astario')
             ->assertSee('Accedi')
-            ->assertSee('Cosa fa, in pratica')
+            ->assertSee('Tutto quello che ti serve')
             ->assertSee('Asta live')
-            ->assertSee('Ogni campionato ha la sua lega');
+            ->assertSee('La tua lega resta la tua lega.');
         $this->get('/app')->assertRedirect('/login');
         $this->get('/login')->assertOk()->assertSee('Astario');
         $this->get('/sale')->assertRedirect('/admin');

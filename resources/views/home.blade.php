@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Astario — L'asta del fantacalcio, sulla tua lega</title>
-    <meta name="description" content="Astario sta con te all'asta Classic di Serie A: listone, prezzo e tabellone, con le regole della tua lega. Accesso su invito." />
-    <meta property="og:title" content="Astario — Prepara l'asta. Esci con la rosa." />
-    <meta property="og:description" content="Listone, consiglio sul prezzo e tabellone live, con le regole della tua lega." />
+    <title>Astario — L'asta è imprevedibile. Tu arrivaci preparato.</title>
+    <meta name="description" content="Listone, valutazioni, budget e tabellone live nella stessa schermata, calibrati sulle regole della tua lega. Accesso su invito." />
+    <meta property="og:title" content="Astario — L'asta è imprevedibile. Tu arrivaci preparato." />
+    <meta property="og:description" content="Listone, valutazioni, budget e tabellone live, con le regole della tua lega. Accesso su invito." />
     <meta property="og:image" content="{{ asset('img/og.png') }}" />
     <meta property="og:type" content="website" />
     <link rel="icon" href="{{ asset('favicon.svg') }}?v=2" type="image/svg+xml" />
@@ -32,11 +32,11 @@
     <main>
       <section class="home-hero">
         <div>
-          <h1>Prepara l'asta.<br />Esci con la rosa.</h1>
+          <h1>L'asta è imprevedibile.<br />Tu arrivaci preparato.</h1>
           <p class="lede">
-            Avete chiuso i dieci e trovato una data. Manca un posto dove
-            chiamare senza cinque fogli aperti. Astario è quello: listone,
-            prezzo e tabellone, con le regole della tua lega.
+            Astario mette nella stessa schermata tutto quello che ti serve per
+            affrontare l'asta: listone, valutazioni, budget e tabellone live.
+            Tutto calibrato sulle regole della tua lega.
             Accesso su invito.
           </p>
           <div class="home-actions">
@@ -45,7 +45,7 @@
             @else
               <a class="home-cta" href="{{ route('login') }}">Accedi</a>
             @endauth
-            <a class="home-ghost" href="#prodotto">Scopri di più</a>
+            <a class="home-ghost" href="#prodotto">Scopri Astario</a>
           </div>
         </div>
         <figure class="home-hero-visual">
@@ -54,87 +54,91 @@
       </section>
 
       <section id="prodotto" class="home-section">
-        <h2>Cosa fa, in pratica</h2>
+        <h2>Tutto quello che ti serve, prima e durante l'asta.</h2>
         <p class="home-intro">
-          Prima dell'asta prepari il listone. Durante, vedi quanto puoi
-          spendere. Dopo, capisci se la rosa regge. Tutto nella stessa
-          schermata, sulla tua lega.
+          Prepari la strategia. Tieni sotto controllo i crediti. Sai fin dove
+          puoi spingerti per un giocatore. E quando l'asta finisce, puoi mettere
+          alla prova la rosa che hai costruito.
         </p>
         <ul class="home-features">
           <li>
             <strong>Listone</strong>
-            Titolari, ballottaggi, rigoristi e quanto vale ciascuno, nello stesso elenco.
+            Non solo nomi e quotazioni. Hai sott'occhio titolari, ballottaggi, rigoristi e valutazioni per capire subito chi vale davvero un rilancio.
           </li>
           <li>
             <strong>Asta live</strong>
-            Chiami, assegni, annulli. Il tabellone si aggiorna sui telefoni di chi sta in lega.
+            Chiama, assegna, annulla. Il tabellone si aggiorna in tempo reale per tutti i partecipanti della lega.
           </li>
           <li>
-            <strong>Prezzo</strong>
-            Il massimo da offrire arriva mentre sei in chiamata, con crediti e buchi in rosa sotto gli occhi.
+            <strong>Quanto offrire</strong>
+            Quando parte la chiamata, Astario ti aiuta a capire fin dove puoi arrivare tenendo conto dei crediti rimasti e dei posti ancora da coprire.
           </li>
           <li>
-            <strong>Regole</strong>
-            Calendario, crediti, moduli, panchina, modificatore. Li carichi una volta.
+            <strong>Le regole della tua lega</strong>
+            Crediti, calendario, moduli, panchina, modificatore: imposti tutto una volta e Astario ragiona sulle regole con cui giocate davvero.
           </li>
           <li>
-            <strong>Prova</strong>
-            Prima del giorno vero puoi rifare aste a caso, per scaldare la mano.
+            <strong>Simula un'asta</strong>
+            Non aspettare la serata decisiva per capire se la strategia funziona. Fai qualche asta di prova e scopri come cambia la rosa scelta dopo scelta.
           </li>
           <li>
-            <strong>Stagione</strong>
-            Fai girare la rosa su tanti campionati, con calendario e regole vere.
+            <strong>Metti alla prova la rosa</strong>
+            L'asta è finita, ma le domande no. Simula la stagione con calendario e regole reali per capire quanto può reggere la squadra che hai costruito.
           </li>
         </ul>
       </section>
 
       <section id="metodo" class="home-section">
-        <h2>Come si usa</h2>
+        <h2>Dall'invito alla prima chiamata.</h2>
         <ol class="home-steps">
           <li>
-            <span>1</span>
+            <span>01</span>
             <div>
-              <h3>Ti invitano</h3>
-              <p>Arrivano email e password. Entri nella tua lega, non in quella degli altri.</p>
+              <h3>Entra nella tua lega</h3>
+              <p>Ricevi le credenziali e accedi direttamente al tuo spazio. Ogni lega ha dati, partecipanti e impostazioni proprie.</p>
             </div>
           </li>
           <li>
-            <span>2</span>
+            <span>02</span>
             <div>
-              <h3>Metti le regole</h3>
-              <p>In Impostazioni carichi calendario, partecipanti, crediti e file della stagione.</p>
+              <h3>Imposta le regole</h3>
+              <p>Carica partecipanti, crediti, calendario e file della stagione. Astario parte dalle regole con cui giocate voi.</p>
             </div>
           </li>
           <li>
-            <span>3</span>
+            <span>03</span>
             <div>
-              <h3>Genera i dati</h3>
-              <p>Astario costruisce le proiezioni sul listone. Senza questo passo non si apre l'asta.</p>
+              <h3>Prepara le proiezioni</h3>
+              <p>Genera valutazioni e dati sul listone prima dell'asta, così quando iniziano le chiamate hai già una strategia da cui partire.</p>
             </div>
           </li>
           <li>
-            <span>4</span>
+            <span>04</span>
             <div>
-              <h3>Si chiama</h3>
-              <p>Tabellone in diretta, una prova se vuoi scaldarti, la stagione simulata se vuoi stressare la rosa.</p>
+              <h3>Fai l'asta</h3>
+              <p>Apri il tabellone e comincia a chiamare. E se vuoi arrivare più preparato, prima puoi simulare un'asta o mettere alla prova diverse composizioni della rosa.</p>
             </div>
           </li>
         </ol>
       </section>
 
       <section id="leghe" class="home-section home-leghe">
-        <h2>Ogni campionato ha la sua lega</h2>
+        <h2>La tua lega resta la tua lega.</h2>
         <p>
-          Gli amici giocano in gironi diversi. Non servono cinque siti:
-          ognuno entra nella propria lega. Listone e asta si vedono in due,
-          se siete sulla stessa. L'altra rosa non la tocca nessuno.
+          Ogni campionato ha partecipanti, regole e dinamiche diverse. Per questo su Astario ogni lega ha il suo spazio.
+        </p>
+        <p>
+          Chi gioca nella stessa lega condivide listone e asta in tempo reale. Chi gioca altrove vede soltanto la propria.
+        </p>
+        <p>
+          Niente dati mischiati. Niente cinque strumenti aperti contemporaneamente.
         </p>
       </section>
 
       <section class="home-banner">
         <div>
-          <h2>Ti hanno già invitato?</h2>
-          <p>Astario non è un elenco pubblico. Se sei dentro, trovi solo la tua lega.</p>
+          <h2>Hai già ricevuto l'invito?</h2>
+          <p>Astario è uno spazio riservato alla tua lega. Accedi e ritrova tutto pronto per la prossima asta.</p>
         </div>
         @guest
           <a class="home-cta" href="{{ route('login') }}">Accedi</a>
@@ -146,7 +150,10 @@
 
     <footer class="home-foot">
       <x-brand href="{{ route('home') }}" />
-      <p>Fantacalcio Classic di Serie A. Accesso su invito.</p>
+      <p>
+        L'asta del Fantacalcio Classic, costruita intorno alla tua lega.<br />
+        Accesso su invito.
+      </p>
     </footer>
   </body>
 </html>
