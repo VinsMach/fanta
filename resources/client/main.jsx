@@ -42,6 +42,13 @@ const ROLE_LABELS = {
 };
 const formatTier = (tier) =>
   tier && tier !== "INFORTUNATO" ? tier.replaceAll("_", " ") : "NON CLASSIFICATO";
+const formatKeeperHierarchy = (value) =>
+  value
+    ? value
+        .split("/")
+        .map((part) => part.charAt(0) + part.slice(1).toLowerCase())
+        .join(" / ")
+    : null;
 const statusClass = (status) =>
   ({ TITOLARE: "good", BALLOTTAGGIO: "caution", RISERVA: "muted" })[status] ||
   "muted";
@@ -963,6 +970,11 @@ function PlayerDetail({ player, valuation }) {
         <span className={"role " + player.ruolo}>{player.ruolo}</span>
         <span className="tier">{formatTier(player.guida_asta_fascia)}</span>
       </div>
+      {player.ruolo === "P" && formatKeeperHierarchy(player.gerarchia_portiere) ? (
+        <p className="keeper-hierarchy">
+          Gerarchia {formatKeeperHierarchy(player.gerarchia_portiere)}
+        </p>
+      ) : null}
       <h2>{player.nome}</h2>
       <p>
         {player.squadra} · Mantra {player.ruoli_mantra || "n/d"}

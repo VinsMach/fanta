@@ -14,6 +14,10 @@ final class ProjectionBuilder
 
     private const MATCH_COLUMNS = ['match_id', 'season', 'matchday', 'match_date', 'leg', 'home_team', 'away_team', 'home_goals', 'away_goals', 'played', 'source_sheet'];
 
+    private const STARTER_STATUSES = ['TITOLARE', 'BALLOTTAGGIO', 'RISERVA'];
+
+    private const GOALKEEPER_HIERARCHY = ['PRIMO', 'SECONDO', 'TERZO'];
+
     private const FIXTURE_HOME_PLAY_EFFECT = 0.025;
 
     private const FIXTURE_STRENGTH_PLAY_EFFECT = 0.009;
@@ -86,6 +90,7 @@ final class ProjectionBuilder
         $listone = array_values(array_filter($listone, fn ($row) => ! in_array((int) $row['Id'], $cedutiIds, true)));
         $overrides = $this->loadIdentityOverrides();
         $starterMatches = $this->matchManual($starters, $listone, 'titolari', $overrides);
+        self::assertGoalkeeperHierarchy($starters, $starterMatches, $listone);
         $pieceMatches = $this->matchManual($setPieces, $listone, 'piazzati', $overrides);
         $output = $this->outputDir.'/'.$profile->profileId().'/'.str_replace('/', '-', $profile->season()['season']);
         if (! is_dir($output) && ! mkdir($output, 0775, true) && ! is_dir($output)) {
@@ -220,6 +225,11 @@ final class ProjectionBuilder
                 $teamsByKey,
                 $config->seasonDays,
             );
+            $venues = [];
+            $teamFixtures = $fixturesByTeam[$player['Squadra']] ?? [];
+            for ($day = 1; $day <= $config->seasonDays; $day++) {
+                $venues[] = $teamFixtures[$day]['venue'] ?? null;
+            }
             $players[] = [
                 'id' => $playerId,
                 'nome' => $player['Nome'],
@@ -235,6 +245,7 @@ final class ProjectionBuilder
                 'fvm_original' => round((float) $player['FVM'], 2),
                 'fvm_scaled' => round((float) $player['FVM'] * 0.75, 2),
                 'guida_asta_fascia' => $guideById[$playerId]['fascia'] ?? null,
+                'gerarchia_portiere' => $starterEntry['gerarchia_portiere'] ?? null,
                 'disponibilita' => Tabular::jsonSafe([
                     'status' => $status ?? 'NON_CLASSIFICATO',
                     'nota' => $starterEntry['note'] ?? null,
@@ -252,6 +263,7 @@ final class ProjectionBuilder
                 'voto_puro_mean_per_giornata' => array_map(fn ($value) => round($value, 3), $dailyVote),
                 'voto_puro_std_per_giornata' => array_map(fn ($value) => round($value, 3), $dailyStd),
                 'bonus_atteso_per_giornata' => array_map(fn ($value) => round($value, 3), $dailyBonus),
+                'venue_per_giornata' => $venues,
             ];
         }
         $calendarRecords = [];
@@ -318,7 +330,7 @@ final class ProjectionBuilder
         }
         $payload = [
             'schema_version' => '1.0',
-            'model_version' => '1.5',
+            'model_version' => '1.6',
             'players' => $players,
             'teams' => $teamRecords,
             'set_pieces' => $setPieceRecords,
@@ -327,7 +339,7 @@ final class ProjectionBuilder
             'calendario_lega' => $leagueCalendar,
             'meta' => [
                 'generato_il' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z'),
-                'versione_modello' => '1.5',
+                'versione_modello' => '1.6',
                 'profile' => [
                     'profile_id' => $profile->profileId(),
                     'profile_name' => $profile->name(),
@@ -346,7 +358,7 @@ final class ProjectionBuilder
                         'label' => 'lega corrente '.count($currentMatchdays),
                     ],
                 ],
-                'assunzioni' => '75 minuti per voto; disponibilita da status e storico; malus portieri incluso; lineup auto nel simulatore',
+                'assunzioni' => '75 minuti per voto; disponibilita da status e storico; gerarchia portieri esplicita; malus portieri incluso; lineup auto nel simulatore',
             ],
         ];
         $target = $output.'/auction_data.json';
@@ -393,6 +405,73 @@ final class ProjectionBuilder
         return $guideById;
     }
 
+    public static function normalizeGoalkeeperHierarchy(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        $parts = [];
+        foreach (explode('/', (string) $value) as $part) {
+            $normalized = strtoupper(trim($part));
+            if ($normalized !== '') {
+                $parts[] = $normalized;
+            }
+        }
+        if ($parts === []) {
+            return null;
+        }
+        $positions = [];
+        foreach ($parts as $part) {
+            $index = array_search($part, self::GOALKEEPER_HIERARCHY, true);
+            if ($index === false) {
+                throw new \InvalidArgumentException('titolari: invalid goalkeeper hierarchy '.json_encode($value));
+            }
+            $positions[] = $index;
+        }
+        $contiguous = range($positions[0], $positions[0] + count($parts) - 1);
+        if (count(array_unique($parts)) !== count($parts) || $positions !== $contiguous) {
+            throw new \InvalidArgumentException('titolari: invalid goalkeeper hierarchy '.json_encode($value));
+        }
+
+        return implode('/', $parts);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $starters
+     * @param  list<array<string, mixed>>  $starterMatches
+     * @param  list<array<string, mixed>>  $listone
+     */
+    public static function assertGoalkeeperHierarchy(array $starters, array $starterMatches, array $listone): void
+    {
+        $roles = [];
+        foreach ($listone as $row) {
+            $roles[(int) $row['Id']] = $row['R'] ?? null;
+        }
+        $seen = [];
+        foreach ($starters as $index => $row) {
+            if (($row['gerarchia_portiere'] ?? null) === null) {
+                continue;
+            }
+            $givenId = is_numeric($row['id_fantacalcio'] ?? null) ? (int) $row['id_fantacalcio'] : null;
+            if ($givenId !== null && ! isset($roles[$givenId])) {
+                continue;
+            }
+            $match = $starterMatches[$index] ?? [];
+            $label = trim(($row['squadra'] ?? '').' '.($row['nome'] ?? ''));
+            if (! in_array($match['metodo'] ?? null, ['auto', 'manuale', 'override'], true) || $match['id_matched'] === null) {
+                throw new \InvalidArgumentException('titolari: every goalkeeper hierarchy row must resolve to an active player ('.$label.')');
+            }
+            $id = (int) $match['id_matched'];
+            if (isset($seen[$id])) {
+                throw new \InvalidArgumentException('titolari: goalkeeper hierarchy player IDs must be unique');
+            }
+            $seen[$id] = true;
+            if (($roles[$id] ?? null) !== 'P') {
+                throw new \InvalidArgumentException('titolari: goalkeeper hierarchy can only be assigned to goalkeepers ('.$label.')');
+            }
+        }
+    }
+
     /**
      * @param  array<string, array<string, mixed>>  $sources
      * @return array{0: list<array<string, mixed>>, 1: list<array{0: string, 1: list<array<string, mixed>>}>, 2: list<array<string, mixed>>, 3: list<array<string, mixed>>, 4: list<array<string, mixed>>, 5: list<array<string, mixed>>, 6: list<array<string, mixed>>}
@@ -435,8 +514,22 @@ final class ProjectionBuilder
         $starters = Tabular::csvRows($resolver->required($sources, 'starters', 'titolari.csv'));
         $setPieces = Tabular::csvRows($resolver->required($sources, 'set_pieces', 'piazzati.csv'));
         Tabular::requireColumns($teams, ['squadra', 'rating_att', 'rating_dif', 'coppa_europea'], 'squadre');
-        Tabular::requireColumns($starters, ['squadra', 'nome', 'id_fantacalcio', 'status'], 'titolari');
+        Tabular::requireColumns($starters, ['squadra', 'nome', 'id_fantacalcio', 'status', 'gerarchia_portiere'], 'titolari');
         Tabular::requireColumns($setPieces, ['squadra', 'nome', 'tipo', 'priorita'], 'piazzati');
+        $invalidStatuses = [];
+        foreach ($starters as $index => $row) {
+            $status = strtoupper(trim((string) ($row['status'] ?? '')));
+            if (! in_array($status, self::STARTER_STATUSES, true)) {
+                $invalidStatuses[$status] = true;
+            }
+            $starters[$index]['status'] = $status;
+            $starters[$index]['gerarchia_portiere'] = self::normalizeGoalkeeperHierarchy($row['gerarchia_portiere'] ?? null);
+        }
+        if ($invalidStatuses !== []) {
+            $names = array_keys($invalidStatuses);
+            sort($names);
+            throw new \InvalidArgumentException('titolari: invalid status values ['.implode(', ', $names).']');
+        }
 
         return [$listone, $histories, $calendar, $teams, $starters, $setPieces, $ceduti];
     }
