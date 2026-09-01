@@ -239,12 +239,8 @@ function App() {
     return (
       <main className="app-shell">
         <section className="data-view">
-          <div className="view-heading">
-            <span className="eyebrow">CONFIGURAZIONE INIZIALE</span>
-            <h1>Genera il tuo dataset</h1>
-            <p>Carica il calendario della tua lega nelle Impostazioni e genera i dati per iniziare.</p>
-          </div>
           <LeagueSettings
+            mode="setup"
             initialProfile={profile}
             leagueCalendar={null}
             apiBase={apiBase}
@@ -382,6 +378,7 @@ function App() {
       {view === "settings" && (
         <>
           <LeagueSettings
+            mode="settings"
             initialProfile={profile}
             leagueCalendar={data.calendario_lega || data.calendar}
             apiBase={apiBase}

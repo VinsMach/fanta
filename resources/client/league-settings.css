@@ -25,6 +25,87 @@
   padding-bottom: 8px;
   margin-bottom: 24px;
 }
+.ls-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 28px;
+  padding: 0;
+  list-style: none;
+}
+.ls-stepper button {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: 64px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: var(--panel);
+  color: var(--muted);
+  text-align: left;
+  font: inherit;
+}
+.ls-stepper button.done {
+  border-color: #55715e;
+  color: var(--ink);
+}
+.ls-stepper button.active,
+.ls-stepper button[aria-current="step"] {
+  border-color: var(--lime);
+  background: var(--lime);
+  color: var(--lime-ink);
+}
+.ls-stepper button:hover:not(:disabled):not(.active) {
+  background: var(--panel-raised);
+  color: var(--ink);
+}
+.ls-stepper button:focus-visible {
+  outline: 3px solid #cbff8b;
+  outline-offset: 3px;
+}
+.ls-step-index {
+  font:
+    700 11px ui-monospace,
+    monospace;
+  letter-spacing: 0.08em;
+}
+.ls-step-title {
+  font-weight: 800;
+  font-size: 15px;
+  letter-spacing: -0.03em;
+}
+.ls-recap {
+  margin: 0 0 22px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-raised);
+}
+.ls-recap h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+.ls-recap dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0 0 12px;
+}
+.ls-recap dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.ls-recap dd {
+  margin: 2px 0 0;
+  font-weight: 800;
+}
+.ls-recap p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
 .ls-kicker {
   margin: 0;
   color: var(--lime);
@@ -568,6 +649,12 @@
   color: var(--lime-ink);
   font-weight: 900;
 }
+.ls-actions .ls-back,
+.ls-actions .ls-secondary {
+  border-color: var(--line);
+  background: #263a2d;
+  color: var(--ink);
+}
 .ls-actions .ls-generate {
   border-color: #55715e;
   background: #263a2d;
@@ -595,6 +682,19 @@
   }
   .ls-grid,
   .ls-team-list {
+    grid-template-columns: 1fr;
+  }
+  .ls-stepper {
+    gap: 6px;
+  }
+  .ls-stepper button {
+    min-height: 56px;
+    padding: 8px;
+  }
+  .ls-step-title {
+    font-size: 12px;
+  }
+  .ls-recap dl {
     grid-template-columns: 1fr;
   }
   .ls-range {

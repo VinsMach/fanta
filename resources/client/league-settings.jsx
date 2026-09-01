@@ -5,10 +5,15 @@ import {
   exactTiePolicies,
   incompleteLineupPolicies,
   nominationPolicies,
-  sourceFormats,
   supportedValues,
   tieBreakers,
 } from "./league-settings-policies.js";
+import {
+  SETUP_STEPS,
+  firstInvalidStepIndex,
+  validate,
+  validateStep,
+} from "./league-settings-validate.js";
 
 const roles = ["P", "D", "C", "A"];
 const roleBudgetLabels = {
@@ -189,183 +194,8 @@ const mergeProfile = (profile = {}, leagueCalendar) => ({
 });
 const number = (value) => Number(value);
 
-function validate(profile) {
-  const errors = [];
-  const required = (value, label) => {
-    if (!String(value ?? "").trim()) errors.push(`${label} è obbligatorio.`);
-  };
-  const positive = (value, label, zero = false) => {
-    if (!Number.isFinite(value) || (zero ? value < 0 : value <= 0))
-      errors.push(
-        `${label} deve essere ${zero ? "maggiore o uguale a zero" : "maggiore di zero"}.`,
-      );
-  };
-  required(profile.profile_id, "ID profilo");
-  required(profile.name, "Nome del profilo");
-  required(profile.season.season, "Stagione");
-  positive(profile.season.serie_a_matchdays, "Giornate di Serie A");
-  if (
-    !Number.isInteger(profile.season.fantasy_start_matchday) ||
-    !Number.isInteger(profile.season.fantasy_end_matchday) ||
-    profile.season.fantasy_start_matchday < 1 ||
-    profile.season.fantasy_start_matchday >
-      profile.season.fantasy_end_matchday ||
-    profile.season.fantasy_end_matchday > profile.season.serie_a_matchdays
-  )
-    errors.push(
-      "Il calendario fantasy deve rientrare nelle giornate di Serie A.",
-    );
-  ["current_sources", "history_sources"].forEach((key) => {
-    if (!profile[key].length)
-      errors.push(
-        `I dati ${key === "current_sources" ? "correnti" : "storici"} richiedono almeno una fonte.`,
-      );
-    profile[key].forEach((source, index) => {
-      required(source.name, `Nome della fonte ${index + 1}`);
-      required(source.path, `Percorso della fonte ${index + 1}`);
-      if (!supportedValues(sourceFormats).has(source.format))
-        errors.push(
-          `Seleziona un formato supportato per la fonte ${index + 1}.`,
-        );
-    });
-  });
-  const teams = profile.participants.team_names.map((team) => team.trim());
-  if (teams.length < 2) errors.push("Aggiungi almeno due squadre.");
-  if (teams.some((team) => !team))
-    errors.push("I nomi delle squadre non possono essere vuoti.");
-  if (new Set(teams).size !== teams.length)
-    errors.push("I nomi delle squadre devono essere univoci.");
-  if (!teams.includes(profile.participants.user_team))
-    errors.push("Scegli una delle squadre come tua squadra.");
-  positive(profile.credits.starting, "Crediti iniziali");
-  positive(profile.credits.entry_fee_eur, "Quota di iscrizione", true);
-  roles.forEach((role) =>
-    positive(profile.roster_slots[role], `Posti in rosa ${role}`),
-  );
-  if (!profile.formations.allowed.length)
-    errors.push("Seleziona almeno un modulo.");
-  const maximumStarters = profile.formations.allowed.reduce(
-    (maximum, formation) => {
-      const [D, C, A] = formation.split("-").map(Number);
-      return { P: 1, D: Math.max(maximum.D, D), C: Math.max(maximum.C, C), A: Math.max(maximum.A, A) };
-    },
-    { P: 1, D: 0, C: 0, A: 0 },
-  );
-  roles.forEach((role) => {
-    const benchSlots = profile.bench_switch.bench_roles.filter((benchRole) => benchRole === role).length;
-    if (profile.roster_slots[role] < maximumStarters[role] + benchSlots)
-      errors.push(
-        `La rosa richiede almeno ${maximumStarters[role] + benchSlots} giocatori ${role}: ${maximumStarters[role]} titolari e ${benchSlots} riserve.`,
-      );
-  });
-  if (profile.bench_switch.max_substitutions > profile.bench_switch.bench_roles.length)
-    errors.push("Le sostituzioni massime non possono superare i posti in panchina.");
-  positive(profile.scoring.goal, "Valore del gol");
-  positive(profile.scoring.assist, "Valore dell'assist", true);
-  Object.entries({
-    yellow_card: "L'ammonizione",
-    red_card: "L'espulsione",
-    own_goal: "L'autogol",
-    goalkeeper_conceded_goal: "Il gol subito dal portiere",
-  }).forEach(([key, label]) => {
-    if (profile.scoring[key] > 0)
-      errors.push(`${label} deve essere zero o negativo.`);
-  });
-  positive(profile.virtual_goals.threshold, "Soglia dei gol virtuali");
-  positive(profile.virtual_goals.step, "Incremento dei gol virtuali");
-  positive(profile.defense_modifier.required_defenders, "Difensori richiesti");
-  const tiers = profile.defense_modifier.tiers;
-  if (
-    !tiers.length ||
-    tiers.some((tier) => tier.minimum_average <= 0 || tier.bonus < 0) ||
-    tiers.some(
-      (tier, index) =>
-        index && tier.minimum_average <= tiers[index - 1].minimum_average,
-    )
-  )
-    errors.push(
-      "Le fasce difensive richiedono medie positive, univoche e crescenti, e bonus non negativi.",
-    );
-  if (
-    profile.standings.win_points <= profile.standings.draw_points ||
-    profile.standings.draw_points < profile.standings.loss_points ||
-    !profile.standings.tie_breakers.length
-  )
-    errors.push(
-      "La classifica richiede vittoria > pareggio >= sconfitta e almeno un criterio di spareggio.",
-    );
-  const unsupported = (value, choices, label) => {
-    if (!supportedValues(choices).has(value))
-      errors.push(
-        `${label} non è supportata: seleziona una scelta disponibile.`,
-      );
-  };
-  if (
-    profile.standings.tie_breakers.some(
-      (criterion) => !supportedValues(tieBreakers).has(criterion),
-    ) ||
-    new Set(profile.standings.tie_breakers).size !==
-      profile.standings.tie_breakers.length
-  )
-    errors.push(
-      "I criteri di spareggio devono essere supportati e senza duplicati.",
-    );
-  unsupported(
-    profile.standings.exact_tie_policy,
-    exactTiePolicies,
-    "La politica per la parità esatta",
-  );
-  unsupported(
-    profile.incomplete_lineup.policy,
-    incompleteLineupPolicies,
-    "La politica per la formazione incompleta",
-  );
-  unsupported(
-    profile.auction.nomination_policy,
-    nominationPolicies,
-    "La politica di chiamata",
-  );
-  if (
-    !profile.payouts.prizes.length ||
-    profile.payouts.prizes.some(
-      (prize, index) => prize.rank !== index + 1 || prize.amount_eur < 0,
-    ) ||
-    profile.payouts.prizes.length > teams.length
-  )
-    errors.push(
-      "I premi devono coprire posizioni consecutive, essere non negativi e non superare il numero di squadre.",
-    );
-  if (
-    profile.incomplete_lineup.policy === "zero_score" &&
-    profile.incomplete_lineup.score !== 0
-  )
-    errors.push("Le formazioni a punteggio zero devono avere punteggio 0.");
-  positive(profile.auction.minimum_bid, "L'offerta minima");
-  positive(profile.auction.bid_increment, "Il rilancio minimo");
-  positive(
-    profile.auction.reserve_credits_per_open_slot,
-    "Crediti riservati per posto libero",
-    true,
-  );
-  const roleBudgetValues = roles.map(
-    (role) => profile.auction.role_budget_percentages[role],
-  );
-  if (
-    roleBudgetValues.some((value) => !Number.isFinite(value) || value < 0) ||
-    Math.abs(roleBudgetValues.reduce((sum, value) => sum + value, 0) - 100) >
-      0.001
-  )
-    errors.push("Le percentuali di budget per ruolo devono sommare a 100%.");
-  if (
-    !Number.isFinite(profile.auction.role_budget_flexibility_percent) ||
-    profile.auction.role_budget_flexibility_percent < 0 ||
-    profile.auction.role_budget_flexibility_percent > 100
-  )
-    errors.push("La flessibilità del budget deve essere compresa tra 0% e 100%.");
-  return errors;
-}
-
 export function LeagueSettings({
+  mode = "settings",
   initialProfile,
   leagueCalendar,
   onSave,
@@ -379,7 +209,34 @@ export function LeagueSettings({
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [sourceStatuses, setSourceStatuses] = useState({});
+  const [stepIndex, setStepIndex] = useState(0);
   const errorRef = useRef(null);
+  const formRef = useRef(null);
+  const isSetup = mode === "setup";
+  const currentStep = SETUP_STEPS[stepIndex];
+  const isLastStep = stepIndex === SETUP_STEPS.length - 1;
+  const showErrors = (nextErrors) => {
+    setErrors(nextErrors);
+    if (nextErrors.length) {
+      setStatus(
+        "Correggi i problemi di configurazione evidenziati prima di continuare.",
+      );
+      requestAnimationFrame(() => errorRef.current?.focus());
+      return true;
+    }
+    setStatus("");
+    return false;
+  };
+  const goToStep = (index, { keepErrors = false } = {}) => {
+    if (!keepErrors) {
+      setErrors([]);
+      setStatus("");
+    }
+    setStepIndex(index);
+    requestAnimationFrame(() =>
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  };
   const endpoint = (path) => `${apiBase.replace(/\/$/, "")}${path}`;
   const sourceSignature = JSON.stringify(
     ["current_sources", "history_sources"].flatMap((group) =>
@@ -525,12 +382,10 @@ export function LeagueSettings({
   };
   const save = async (generate) => {
     const nextErrors = validate(profile);
-    setErrors(nextErrors);
-    if (nextErrors.length) {
-      setStatus(
-        "Correggi i problemi di configurazione evidenziati prima di continuare.",
-      );
-      requestAnimationFrame(() => errorRef.current?.focus());
+    if (showErrors(nextErrors)) {
+      const invalid = firstInvalidStepIndex(profile);
+      if (invalid >= 0 && invalid !== stepIndex)
+        goToStep(invalid, { keepErrors: true });
       return;
     }
     setBusy(true);
@@ -569,6 +424,12 @@ export function LeagueSettings({
       setBusy(false);
     }
   };
+  const goNext = () => {
+    const nextErrors = validateStep(profile, currentStep.id);
+    if (showErrors(nextErrors)) return;
+    goToStep(Math.min(stepIndex + 1, SETUP_STEPS.length - 1));
+  };
+  const goBack = () => goToStep(Math.max(stepIndex - 1, 0));
   const uploadSource = async (group, index, file) => {
     if (!file) return;
     const source = profile[group][index];
@@ -645,22 +506,53 @@ export function LeagueSettings({
   );
   return (
     <form
-      className="league-settings"
+      ref={formRef}
+      className={`league-settings ${isSetup ? "ls-setup" : "ls-manage"}`}
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
+        if (!isLastStep) {
+          goNext();
+          return;
+        }
         save(false);
       }}
     >
       <header className="ls-header">
-        <p className="ls-kicker">Configurazione della lega</p>
-        <h1>Regole, file e parametri</h1>
-        <p>
-          Definisci ogni regola che i giocatori sperimenteranno. I campi
-          obbligatori vengono convalidati prima del salvataggio o della
-          generazione.
+        <p className="ls-kicker">
+          {isSetup ? "Configurazione iniziale" : "Impostazioni"} · Passo{" "}
+          {stepIndex + 1} di {SETUP_STEPS.length}
         </p>
+        <h1>{currentStep.heading}</h1>
+        <p>{currentStep.copy}</p>
       </header>
+      <ol className="ls-stepper" aria-label="Passi della configurazione">
+        {SETUP_STEPS.map((step, index) => {
+          const reachable = !isSetup || index <= stepIndex;
+          return (
+            <li key={step.id}>
+              <button
+                type="button"
+                className={
+                  index === stepIndex
+                    ? "active"
+                    : index < stepIndex
+                      ? "done"
+                      : ""
+                }
+                aria-current={index === stepIndex ? "step" : undefined}
+                disabled={!reachable}
+                onClick={() => reachable && goToStep(index)}
+              >
+                <span className="ls-step-index">
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+                <span className="ls-step-title">{step.title}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
       <p className="ls-status" role="status" aria-live="polite">
         {status}
       </p>
@@ -676,9 +568,11 @@ export function LeagueSettings({
           </ul>
         </div>
       )}
+      {currentStep.id === "league" && (
+        <>
       <fieldset>
         <legend>
-          <span>01</span> Identità e dati
+          <span>01</span> Identità e stagione
         </legend>
         <div className="ls-grid">
           {input("ID profilo", ["profile_id"], {
@@ -756,12 +650,10 @@ export function LeagueSettings({
             </p>
           </div>
         </div>
-        {sourceEditor("current_sources", "Fonti della stagione corrente")}
-        {sourceEditor("history_sources", "Fonti storiche")}
       </fieldset>
       <fieldset>
         <legend>
-          <span>02</span> Lega e denaro
+          <span>02</span> Squadre e denaro
         </legend>
         <div className="ls-grid">
           {input("Crediti iniziali", ["credits", "starting"], {
@@ -812,12 +704,22 @@ export function LeagueSettings({
                 className="ls-remove"
                 disabled={profile.participants.team_names.length === 2}
                 onClick={() =>
-                  update(
-                    ["participants", "team_names"],
-                    profile.participants.team_names.filter(
-                      (_, item) => item !== index,
-                    ),
-                  )
+                  setProfile((current) => {
+                    const next = clone(current);
+                    next.participants.team_names =
+                      next.participants.team_names.filter(
+                        (_, item) => item !== index,
+                      );
+                    if (
+                      !next.participants.team_names.includes(
+                        next.participants.user_team,
+                      )
+                    ) {
+                      next.participants.user_team =
+                        next.participants.team_names[0];
+                    }
+                    return next;
+                  })
                 }
               >
                 Rimuovi
@@ -825,21 +727,6 @@ export function LeagueSettings({
             </div>
           ))}
         </div>
-        <label className="ls-field ls-select">
-          La tua squadra
-          <select
-            value={profile.participants.user_team}
-            onChange={(e) =>
-              update(["participants", "user_team"], e.target.value)
-            }
-          >
-            {profile.participants.team_names.map((team, index) => (
-              <option key={index} value={team}>
-                {team || `Squadra ${index + 1}`}
-              </option>
-            ))}
-          </select>
-        </label>
         <div className="ls-subheading">
           <h3>Premi</h3>
           <button
@@ -880,9 +767,13 @@ export function LeagueSettings({
           ))}
         </div>
       </fieldset>
+        </>
+      )}
+      {currentStep.id === "rules" && (
+        <>
       <fieldset>
         <legend>
-          <span>03</span> Rosa e sostituzioni
+          <span>01</span> Rosa e sostituzioni
         </legend>
         <div className="ls-slots">
           {roles.map((role) =>
@@ -996,7 +887,7 @@ export function LeagueSettings({
       </fieldset>
       <fieldset>
         <legend>
-          <span>04</span> Punteggi e modificatori
+          <span>02</span> Punteggi e modificatori
         </legend>
         <div className="ls-grid ls-score">
           {input("Gol", ["scoring", "goal"], { type: "number", step: "0.1" })}
@@ -1114,7 +1005,7 @@ export function LeagueSettings({
       </fieldset>
       <fieldset>
         <legend>
-          <span>05</span> Giornate e classifica
+          <span>03</span> Giornate e classifica
         </legend>
         <div className="ls-grid">
           {input("Punti vittoria", ["standings", "win_points"], {
@@ -1276,7 +1167,7 @@ export function LeagueSettings({
       </fieldset>
       <fieldset>
         <legend>
-          <span>06</span> Asta
+          <span>04</span> Meccaniche d'asta
         </legend>
         <div className="ls-grid">
           {input("Offerta minima", ["auction", "minimum_bid"], {
@@ -1298,44 +1189,140 @@ export function LeagueSettings({
             nominationPolicies,
             "Stabilisce chi nomina il prossimo calciatore durante l'asta.",
           )}
-          {roles.map((role) =>
-            input(
-              `Budget ${roleBudgetLabels[role]} (%)`,
-              ["auction", "role_budget_percentages", role],
-              { type: "number", min: 0, step: "0.5", key: role },
-            ),
-          )}
-          {input(
-            "Flessibilità target ruolo (%)",
-            ["auction", "role_budget_flexibility_percent"],
-            { type: "number", min: 0, step: "0.5" },
-          )}
-          <p className="ls-field-help">
-            Totale budget ruoli: {roles.reduce(
-              (sum, role) =>
-                sum + profile.auction.role_budget_percentages[role],
-              0,
-            )}% (deve essere 100%).
-          </p>
         </div>
       </fieldset>
+        </>
+      )}
+      {currentStep.id === "team" && (
+        <fieldset>
+          <legend>
+            <span>01</span> Squadra e strategia
+          </legend>
+          <label className="ls-field ls-select">
+            La tua squadra
+            <select
+              value={profile.participants.user_team}
+              onChange={(e) =>
+                update(["participants", "user_team"], e.target.value)
+              }
+            >
+              {profile.participants.team_names.map((team, index) => (
+                <option key={index} value={team}>
+                  {team || `Squadra ${index + 1}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="ls-field-help">
+            Questa è la rosa che Astario considera tua durante l'asta. Le altre
+            squadre restano avversarie.
+          </p>
+          <div className="ls-subheading">
+            <h3>Ripartizione dei crediti</h3>
+            <span>
+              Percentuali target per ruolo. Non sono regole della lega: sono la
+              tua strategia.
+            </span>
+          </div>
+          <div className="ls-grid">
+            {roles.map((role) =>
+              input(
+                `Budget ${roleBudgetLabels[role]} (%)`,
+                ["auction", "role_budget_percentages", role],
+                { type: "number", min: 0, step: "0.5", key: role },
+              ),
+            )}
+            {input(
+              "Flessibilità target ruolo (%)",
+              ["auction", "role_budget_flexibility_percent"],
+              { type: "number", min: 0, step: "0.5" },
+            )}
+            <p className="ls-field-help">
+              Totale budget ruoli:{" "}
+              {roles.reduce(
+                (sum, role) =>
+                  sum + profile.auction.role_budget_percentages[role],
+                0,
+              )}
+              % (deve essere 100%).
+            </p>
+          </div>
+        </fieldset>
+      )}
+      {currentStep.id === "data" && (
+        <fieldset>
+          <legend>
+            <span>01</span> File della stagione
+          </legend>
+          <div className="ls-recap">
+            <h3>Riepilogo</h3>
+            <dl>
+              <div>
+                <dt>Lega</dt>
+                <dd>{profile.name || "Senza nome"}</dd>
+              </div>
+              <div>
+                <dt>Squadre</dt>
+                <dd>{profile.participants.team_names.length}</dd>
+              </div>
+              <div>
+                <dt>Crediti</dt>
+                <dd>{profile.credits.starting}</dd>
+              </div>
+              <div>
+                <dt>Tua squadra</dt>
+                <dd>{profile.participants.user_team}</dd>
+              </div>
+            </dl>
+            <p>
+              Puoi tornare indietro se qualcosa non torna. Generare i dati
+              applica queste regole al listone, senza cambiare il regolamento.
+            </p>
+          </div>
+          {sourceEditor("current_sources", "Fonti della stagione corrente")}
+          {sourceEditor("history_sources", "Fonti storiche")}
+        </fieldset>
+      )}
       <footer className="ls-actions">
         <p>
-          {sourcesReady
-            ? "Le fonti necessarie ci sono. Il calendario della lega è facoltativo. Il profilo è condiviso con chi sta in questa lega."
-            : "Carica o ripristina le fonti necessarie prima di generare i dati. Il profilo è condiviso con chi sta in questa lega."}
+          {isLastStep
+            ? sourcesReady
+              ? "Le fonti necessarie ci sono. Il calendario della lega è facoltativo. Il profilo è condiviso con chi sta in questa lega."
+              : "Carica o ripristina le fonti necessarie prima di generare i dati. Il profilo è condiviso con chi sta in questa lega."
+            : isSetup
+              ? "Avanti per il passo successivo. Puoi sempre tornare indietro."
+              : "Scegli un altro passo o salva quando hai finito."}
         </p>
-        <button type="submit" disabled={busy}>
-          {busy ? "Salvataggio..." : "Salva profilo"}
-        </button>
-        <button
-          type="button"
-          className="ls-generate"
-          disabled={busy || !sourcesReady}
-          onClick={() => save(true)}
-        >
-          {busy ? "Elaborazione..." : "Salva e genera"}
-        </button>
+        {stepIndex > 0 && (
+          <button type="button" className="ls-back" onClick={goBack}>
+            Indietro
+          </button>
+        )}
+        {!isLastStep && (
+          <button type="submit" disabled={busy}>
+            Avanti
+          </button>
+        )}
+        {(isLastStep || !isSetup) && (
+          <button
+            type={isLastStep ? "submit" : "button"}
+            className="ls-secondary"
+            disabled={busy}
+            onClick={isLastStep ? undefined : () => save(false)}
+          >
+            {busy ? "Salvataggio..." : "Salva profilo"}
+          </button>
+        )}
+        {(isLastStep || !isSetup) && (
+          <button
+            type="button"
+            className={isLastStep ? undefined : "ls-generate"}
+            disabled={busy || !sourcesReady}
+            onClick={() => save(true)}
+          >
+            {busy ? "Elaborazione..." : "Salva e genera"}
+          </button>
+        )}
       </footer>
     </form>
   );
