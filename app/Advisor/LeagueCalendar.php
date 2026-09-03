@@ -3,6 +3,9 @@
 namespace App\Advisor;
 
 use App\Advisor\Support\Tabular;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 final class LeagueCalendar
 {
@@ -145,7 +148,88 @@ final class LeagueCalendar
 
     public static function preprocessLegacyCalendar(string $path, string $leagueId, string $sheetName = 'Calendario'): array
     {
-        return self::parseLegacyTwoBlockGrid(Tabular::excelGrid($path, $sheetName), $leagueId);
+        try {
+            return self::parseLegacyTwoBlockGrid(Tabular::excelGrid($path, $sheetName), $leagueId);
+        } catch (\RuntimeException $error) {
+            if (str_contains($error->getMessage(), "Missing worksheet {$sheetName}")) {
+                throw new \InvalidArgumentException("legacy calendar: worksheet 'Calendario' is required");
+            }
+            throw $error;
+        }
+    }
+
+    public static function buildLegacyCalendarTemplate(int $participants = 8, int $matchdays = 36): string
+    {
+        if ($participants < 2 || $participants % 2 !== 0) {
+            throw new \InvalidArgumentException('calendar template: participants must be an even number of at least 2');
+        }
+        if ($matchdays < 1) {
+            throw new \InvalidArgumentException('calendar template: matchdays must be positive');
+        }
+        $teams = [];
+        for ($number = 1; $number <= $participants; $number++) {
+            $teams[] = 'Squadra '.$number;
+        }
+        $rounds = self::roundRobinFixtures($teams);
+        $spreadsheet = new Spreadsheet;
+        $instructions = $spreadsheet->getActiveSheet();
+        $instructions->setTitle('Istruzioni');
+        $instructions->fromArray([
+            ['Modello calendario della lega'],
+            ['Compila il foglio Calendario senza rinominarlo.'],
+            ['Le squadre nelle colonne A/D e G/J devono corrispondere al profilo.'],
+            ["Ogni giornata usa i titoli 'Nª Giornata lega' e 'Mª Giornata serie a'."],
+        ], null, 'A1');
+        $calendar = $spreadsheet->createSheet();
+        $calendar->setTitle('Calendario');
+        $fixturesPerDay = intdiv($participants, 2);
+        foreach (range(1, $matchdays) as $matchday) {
+            $start = $matchday % 2 === 1 ? 1 : 7;
+            $row = intdiv($matchday - 1, 2) * ($fixturesPerDay + 1) + 1;
+            $calendar->setCellValue(Coordinate::stringFromColumnIndex($start).$row, $matchday.'ª Giornata lega');
+            $calendar->setCellValue(Coordinate::stringFromColumnIndex($start + 2).$row, $matchday.'ª Giornata serie a');
+            foreach ($rounds[($matchday - 1) % count($rounds)] as $offset => [$home, $away]) {
+                $calendar->setCellValue(Coordinate::stringFromColumnIndex($start).($row + 1 + $offset), $home);
+                $calendar->setCellValue(Coordinate::stringFromColumnIndex($start + 3).($row + 1 + $offset), $away);
+            }
+        }
+        $calendar->freezePane('A2');
+        foreach (['A', 'D', 'G', 'J'] as $column) {
+            $calendar->getColumnDimension($column)->setWidth(20);
+        }
+        $temporary = tempnam(sys_get_temp_dir(), 'lega-cal-');
+        if ($temporary === false) {
+            throw new \RuntimeException('Unable to write calendar template');
+        }
+        try {
+            (new Xlsx($spreadsheet))->save($temporary);
+            $bytes = (string) file_get_contents($temporary);
+        } finally {
+            $spreadsheet->disconnectWorksheets();
+            @unlink($temporary);
+        }
+
+        return $bytes;
+    }
+
+    /**
+     * @param  list<string>  $teams
+     * @return list<list<array{0: string, 1: string}>>
+     */
+    private static function roundRobinFixtures(array $teams): array
+    {
+        $rotation = $teams;
+        $rounds = [];
+        for ($round = 0; $round < count($teams) - 1; $round++) {
+            $fixtures = [];
+            for ($index = 0; $index < intdiv(count($teams), 2); $index++) {
+                $fixtures[] = [$rotation[$index], $rotation[count($teams) - $index - 1]];
+            }
+            $rounds[] = $fixtures;
+            $rotation = [$rotation[0], $rotation[count($rotation) - 1], ...array_slice($rotation, 1, -1)];
+        }
+
+        return $rounds;
     }
 
     public static function load(string $path, string $leagueId): array

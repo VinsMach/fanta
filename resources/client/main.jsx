@@ -28,6 +28,11 @@ import {
 } from "./profile-client.js";
 import { createRoleValuation, sourceFvm } from "./player-valuation.js";
 import {
+  auctionSimulationInput,
+  emptyAuctionInput,
+  simulationFreshness,
+} from "./auction-simulation.js";
+import {
   isPlayerInjured,
   loadPlayerInjuries,
   savePlayerInjuries,
@@ -70,6 +75,7 @@ function App() {
   const [generationStatus, setGenerationStatus] = useState("");
   const [isSimulating, setIsSimulating] = useState(false);
   const [simulationStatus, setSimulationStatus] = useState("");
+  const [auctionInput, setAuctionInput] = useState(emptyAuctionInput);
   const apiBase = window.APP_API_BASE || "";
   const [view, setView] = useState("overview");
   const [selectedPlayer, setSelectedPlayer] = useState(null);
@@ -98,6 +104,34 @@ function App() {
       .then(setSeason)
       .catch(() => setSeason(null));
   }, [apiBase, profile]);
+  useEffect(() => {
+    if (!profile || !data) {
+      setAuctionInput(emptyAuctionInput);
+      return undefined;
+    }
+    const controller = new AbortController();
+    loadAuctionState(profile.profile_id, { apiBase, signal: controller.signal })
+      .then((payload) => {
+        setAuctionInput(
+          auctionSimulationInput(
+            {
+              storageReadOk: true,
+              auctionStatus: "valid",
+              teams: payload.state?.teams || [],
+            },
+            data.calendario_lega,
+            rulesFor(profile, data),
+          ),
+        );
+      })
+      .catch(() =>
+        setAuctionInput({
+          ...emptyAuctionInput,
+          reason: "Impossibile leggere l'asta salvata.",
+        }),
+      );
+    return () => controller.abort();
+  }, [apiBase, profile, data, view]);
   useEffect(() => {
     const initialRoute = { view: "overview", player: null, team: null };
     window.history.replaceState(
@@ -201,7 +235,7 @@ function App() {
       setIsGenerating(false);
     }
   };
-  const rerunSimulation = async () => {
+  const rerunSimulation = async ({ rosterMode = "sample", rosters = null } = {}) => {
     if (isSimulating) return;
     setIsSimulating(true);
     setSimulationStatus("Simulazione in corso...");
@@ -209,7 +243,13 @@ function App() {
       const response = await fetch(`${apiBase}/api/simulate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profile, iterations: 1000, seed: 202627 }),
+        body: JSON.stringify({
+          profile,
+          iterations: 1000,
+          seed: 202627,
+          roster_mode: rosterMode,
+          ...(rosterMode === "auction" ? { rosters } : {}),
+        }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error?.message || "Simulazione non completata.");
@@ -264,11 +304,7 @@ function App() {
             )
           ? "fonti cambiate"
           : "dataset corrente";
-  const simulationState =
-    season?.meta?.dataset_input_hash &&
-    season.meta.dataset_input_hash === data.meta?.profile?.dataset_input_hash
-      ? "simulazione corrente"
-      : "simulazione da aggiornare";
+  const simulationState = simulationFreshness(data, season, auctionInput);
   return (
     <main className="app-shell">
       <header className="app-header">
@@ -365,6 +401,7 @@ function App() {
             onRerun={rerunSimulation}
             isSimulating={isSimulating}
             simulationStatus={simulationStatus}
+            auctionInput={auctionInput}
         />
       )}
       {view === "auction" && (
@@ -396,7 +433,7 @@ function App() {
   );
 }
 
-function SeasonView({ season, data, openPlayer, rules, profileId, onRerun, isSimulating, simulationStatus }) {
+function SeasonView({ season, data, openPlayer, rules, profileId, onRerun, isSimulating, simulationStatus, auctionInput = emptyAuctionInput }) {
   const [mode, setMode] = useState("report");
   return (
     <>
@@ -423,21 +460,38 @@ function SeasonView({ season, data, openPlayer, rules, profileId, onRerun, isSim
       {mode === "auction" ? (
         <RandomAuctionView data={data} rules={rules} profileId={profileId} />
       ) : (
-        <SeasonReport season={season} data={data} openPlayer={openPlayer} onRerun={onRerun} isSimulating={isSimulating} simulationStatus={simulationStatus} />
+        <SeasonReport season={season} data={data} openPlayer={openPlayer} onRerun={onRerun} isSimulating={isSimulating} simulationStatus={simulationStatus} auctionInput={auctionInput} />
       )}
     </>
   );
 }
 
-function SeasonReport({ season, data, openPlayer, onRerun, isSimulating, simulationStatus }) {
+function SeasonReport({
+  season,
+  data,
+  openPlayer,
+  onRerun,
+  isSimulating,
+  simulationStatus,
+  auctionInput = emptyAuctionInput,
+}) {
   const [selected, setSelected] = useState(null);
+  const [rosterMode, setRosterMode] = useState("sample");
+  const realAuction = rosterMode === "auction";
+  const run = () =>
+    onRerun(
+      realAuction
+        ? { rosterMode: "auction", rosters: auctionInput.rosters }
+        : undefined,
+    );
+  const teamLabel = (team) => auctionInput.aliases?.[team] || team;
   if (!data.calendario_lega)
     return (
       <section className="data-view">
         <div className="view-heading">
           <span className="eyebrow">MONTE CARLO OFFLINE</span>
           <h1>Calendario della lega richiesto</h1>
-          <p>Puoi usare dashboard, proiezioni e asta. Carica il calendario della lega nelle Impostazioni per simulare la stagione.</p>
+          <p>Puoi usare dashboard, proiezioni e asta. Carica il calendario della lega nelle Impostazioni, usando il modello se ti serve, e rigenera i dati per simulare la stagione.</p>
         </div>
       </section>
     );
@@ -447,8 +501,9 @@ function SeasonReport({ season, data, openPlayer, onRerun, isSimulating, simulat
         <div className="view-heading">
           <span className="eyebrow">MONTE CARLO OFFLINE</span>
           <h1>Simulazione non generata</h1>
-          <p>Avvia una simulazione per costruire il report pre-asta sulle rose esempio.</p>
-          <SimulationRunButton onRerun={onRerun} isSimulating={isSimulating} status={simulationStatus} />
+          <p>Scegli rose di esempio oppure l'asta reale salvata in questa lega.</p>
+          <RosterMode value={rosterMode} onChange={setRosterMode} auctionInput={auctionInput} />
+          <SimulationRunButton onRerun={run} isSimulating={isSimulating} status={simulationStatus} disabled={realAuction && !auctionInput.complete} />
         </div>
       </section>
     );
@@ -463,16 +518,18 @@ function SeasonReport({ season, data, openPlayer, onRerun, isSimulating, simulat
       (a, b) => a.ruolo.localeCompare(b.ruolo) || b.fvm_scaled - a.fvm_scaled,
     );
   const scenario = season.scenarios?.[activeTeam];
+  const reportIsAuction = season.meta?.roster_mode === "auction";
   return (
     <section className="data-view">
       <div className="view-heading">
         <span className="eyebrow">MONTE CARLO OFFLINE</span>
-        <h1>Esiti delle rose esempio</h1>
+        <h1>{reportIsAuction ? "Esiti dell'asta reale" : "Esiti delle rose esempio"}</h1>
         <p>
           {season.iterations.toLocaleString("it-IT")} stagioni simulate · seed{" "}
           {season.diagnostics.seed} · {data.calendario_lega?.matchdays?.length || "n/d"} giornate di lega
         </p>
-        <SimulationRunButton onRerun={onRerun} isSimulating={isSimulating} status={simulationStatus} />
+        <RosterMode value={rosterMode} onChange={setRosterMode} auctionInput={auctionInput} />
+        <SimulationRunButton onRerun={run} isSimulating={isSimulating} status={simulationStatus} disabled={realAuction && !auctionInput.complete} />
       </div>
       <section className="panel simulation-report">
         <div className="sim-header">
@@ -489,7 +546,7 @@ function SeasonReport({ season, data, openPlayer, onRerun, isSimulating, simulat
             key={team}
           >
             <b>{index + 1}</b>
-            <strong>{team}</strong>
+            <strong>{teamLabel(team)}</strong>
             <span className={result.expected_utility >= 0 ? "up" : "down"}>
               {result.expected_utility >= 0 ? "+" : ""}
               {result.expected_utility.toFixed(0)} EUR
@@ -511,7 +568,7 @@ function SeasonReport({ season, data, openPlayer, onRerun, isSimulating, simulat
           <div className="panel-title">
             <div>
               <span className="eyebrow">ROSA SELEZIONATA</span>
-              <h2>{activeTeam}</h2>
+              <h2>{teamLabel(activeTeam)}</h2>
             </div>
             <span className="count">{roster.length} giocatori</span>
           </div>
@@ -557,23 +614,56 @@ function SeasonReport({ season, data, openPlayer, onRerun, isSimulating, simulat
       <section className="panel simulation-note">
         <b>Come leggere questo report</b>
         <p>
-          Le rose sono generate automaticamente con snake draft bilanciato sui
-          valori FVM. Ora puoi ispezionare ogni rosa e capire quali profili
-          producono i risultati migliori e peggiori; non rappresentano ancora le
-          rose della tua lega reale.
+          {reportIsAuction
+            ? "Il report usa le rose complete salvate nell'asta di questa lega."
+            : "Le rose sono generate con uno snake draft bilanciato sulle proiezioni: non sono ancora le rose della tua lega."}{" "}
+          Gli estremi mostrano la variabilità della stessa rosa nelle{" "}
+          {season.iterations.toLocaleString("it-IT")} simulazioni.
         </p>
       </section>
     </section>
   );
 }
 
-function SimulationRunButton({ onRerun, isSimulating, status }) {
+function SimulationRunButton({ onRerun, isSimulating, status, disabled = false }) {
   return (
     <div className="simulation-run">
-      <button onClick={onRerun} disabled={isSimulating}>
+      <button onClick={onRerun} disabled={isSimulating || disabled}>
         {isSimulating ? "Simulazione in corso..." : "Riesegui Monte Carlo"}
       </button>
       {status && <small role="status">{status}</small>}
+    </div>
+  );
+}
+
+function RosterMode({ value, onChange, auctionInput }) {
+  return (
+    <div className="roster-mode">
+      <div className="simulation-mode" role="group" aria-label="Origine rose">
+        <button
+          type="button"
+          className={value === "sample" ? "active" : ""}
+          aria-pressed={value === "sample"}
+          onClick={() => onChange("sample")}
+        >
+          Rose di esempio
+        </button>
+        <button
+          type="button"
+          className={value === "auction" ? "active" : ""}
+          aria-pressed={value === "auction"}
+          onClick={() => onChange("auction")}
+        >
+          Asta reale
+        </button>
+      </div>
+      {value === "auction" ? (
+        <p className="micro" role={auctionInput.complete ? "status" : "alert"}>
+          {auctionInput.complete
+            ? "Rose complete: la simulazione userà l'asta salvata in questa lega."
+            : auctionInput.reason}
+        </p>
+      ) : null}
     </div>
   );
 }

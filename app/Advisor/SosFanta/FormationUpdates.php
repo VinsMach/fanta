@@ -417,6 +417,16 @@ final class FormationUpdates
                 ...$counts,
                 'issue_count' => count($findings),
             ],
+            'sources' => [
+                'starters' => [
+                    'path' => realpath($startersPath) ?: $startersPath,
+                    'sha256' => hash_file('sha256', $startersPath) ?: '',
+                ],
+                'player_list' => [
+                    'path' => realpath($playerListPath) ?: $playerListPath,
+                    'sha256' => hash_file('sha256', $playerListPath) ?: '',
+                ],
+            ],
             'findings' => $findings,
             'resolved_identities' => $resolved,
             'current_rows' => $canonicalStarters,
@@ -856,6 +866,7 @@ final class FormationUpdates
             'audit' => [
                 'audit_hash' => $audit['audit_hash'],
                 'summary' => $audit['summary'],
+                'sources' => $audit['sources'] ?? [],
                 'findings' => $audit['findings'],
             ],
             'audit_hash' => $audit['audit_hash'],

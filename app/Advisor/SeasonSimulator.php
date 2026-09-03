@@ -44,11 +44,11 @@ final class SeasonSimulator
     public function simulate(array $payload, array $rosters, int $iterations = 1000, int $seed = 202627, ?LeagueConfig $league = null): array
     {
         $league ??= new LeagueConfig;
+        $rosters = $this->normalizeRosters($payload, $rosters, $league);
         $players = [];
         foreach ($payload['players'] as $player) {
             $players[$player['id']] = $player;
         }
-        $this->validateRosters($rosters, $players, $league);
         $fixturesByDay = $this->calendarMatchdays($payload);
         $expected = range(1, count($fixturesByDay));
         if (array_keys($fixturesByDay) !== $expected && array_values(array_keys($fixturesByDay)) !== $expected) {
@@ -58,7 +58,7 @@ final class SeasonSimulator
             }
         }
         $rng = new RandomEngine($seed);
-        $names = array_keys($rosters);
+        $names = $this->calendarTeams($payload);
         $ranks = array_fill_keys($names, array_fill(0, $league->participants, 0));
         $utilities = array_fill_keys($names, []);
         $pointsOutcomes = array_fill_keys($names, []);
@@ -168,16 +168,69 @@ final class SeasonSimulator
      * @param  array<string, list<int>>  $rosters
      * @param  array<int, array<string, mixed>>  $players
      */
-    public function validateRosters(array $rosters, array $players, LeagueConfig $league): void
+    /**
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $rosters
+     * @return array<string, list<int>>
+     */
+    public function normalizeRosters(array $payload, mixed $rosters, LeagueConfig $league): array
     {
+        if (! is_array($rosters)) {
+            throw new RosterValidationError('Rosters must be an object keyed by calendar team name');
+        }
+        $names = $this->calendarTeams($payload);
+        if (count($names) !== $league->participants) {
+            throw new RosterValidationError("Expected {$league->participants} fantasy teams in the league calendar");
+        }
+        $missing = array_values(array_diff($names, array_keys($rosters)));
+        $unexpected = array_values(array_diff(array_keys($rosters), $names));
+        sort($missing);
+        sort($unexpected);
+        if ($missing !== [] || $unexpected !== []) {
+            $details = [];
+            if ($missing !== []) {
+                $details[] = 'missing '.json_encode($missing);
+            }
+            if ($unexpected !== []) {
+                $details[] = 'unexpected '.json_encode($unexpected);
+            }
+            throw new RosterValidationError('Rosters must contain exactly the calendar teams: '.implode(', ', $details));
+        }
+        $playerRows = $payload['players'] ?? null;
+        if (! is_array($playerRows)) {
+            throw new RosterValidationError('Dataset players are unavailable');
+        }
+        $players = [];
+        foreach ($playerRows as $player) {
+            $playerId = is_array($player) ? ($player['id'] ?? null) : null;
+            if (! is_int($playerId) || isset($players[$playerId])) {
+                throw new RosterValidationError('Dataset player IDs must be unique integers');
+            }
+            $players[$playerId] = $player;
+        }
         $assigned = [];
-        $total = array_sum($league->rosterSlots);
-        foreach ($rosters as $team => $roster) {
-            if (count($roster) !== $total) {
-                throw new \InvalidArgumentException("{$team}: invalid roster size");
+        $normalized = [];
+        $expectedSize = array_sum($league->rosterSlots);
+        foreach ($names as $team) {
+            $roster = $rosters[$team];
+            if (! is_array($roster)) {
+                throw new RosterValidationError("{$team}: roster must be a list of player IDs");
+            }
+            foreach ($roster as $playerId) {
+                if (! is_int($playerId)) {
+                    throw new RosterValidationError("{$team}: player IDs must be integers");
+                }
+            }
+            if (count($roster) !== $expectedSize) {
+                throw new RosterValidationError("{$team}: expected {$expectedSize} players, received ".count($roster));
+            }
+            foreach ($roster as $playerId) {
+                if (! isset($players[$playerId])) {
+                    throw new RosterValidationError("{$team}: unknown player ID {$playerId}");
+                }
             }
             if (count($roster) !== count(array_unique($roster)) || array_intersect($assigned, $roster)) {
-                throw new \InvalidArgumentException("{$team}: duplicate player within or across rosters");
+                throw new RosterValidationError("{$team}: duplicate player within or across rosters");
             }
             $assigned = array_merge($assigned, $roster);
             foreach ($league->rosterSlots as $role => $count) {
@@ -188,10 +241,31 @@ final class SeasonSimulator
                     }
                 }
                 if ($have !== $count) {
-                    throw new \InvalidArgumentException("{$team}: invalid {$role} count");
+                    throw new RosterValidationError("{$team}: expected {$count} {$role} players, received {$have}");
                 }
             }
+            $sorted = array_values($roster);
+            sort($sorted);
+            $normalized[$team] = $sorted;
         }
+
+        return $normalized;
+    }
+
+    /**
+     * @param  array<string, list<int>>  $rosters
+     * @param  array<int, array<string, mixed>>  $players
+     */
+    public function validateRosters(array $rosters, array $players, LeagueConfig $league): void
+    {
+        $this->normalizeRosters(
+            [
+                'calendario_lega' => ['teams' => array_keys($rosters)],
+                'players' => array_values($players),
+            ],
+            $rosters,
+            $league,
+        );
     }
 
     /**

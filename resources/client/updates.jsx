@@ -33,8 +33,12 @@ export function FormationUpdates({ profile, apiBase = "" }) {
   const [problem, setProblem] = useState("");
   const sequence = useRef(0);
   const season = profile?.season?.season;
+  const auditSourceSignature = ["starters", "player_list"]
+    .map((name) => profile?.current_sources?.find((source) => source.name === name)?.path || "")
+    .join("|");
   const sourceUrl = result?.source_url || sosFantaFormationsUrl(season);
   const auditSummary = result?.audit?.summary;
+  const auditSources = result?.audit?.sources || {};
   const findings = result?.audit?.findings || [];
 
   useEffect(() => {
@@ -52,7 +56,7 @@ export function FormationUpdates({ profile, apiBase = "" }) {
     return () => {
       active = false;
     };
-  }, [apiBase, profile?.profile_id, season]);
+  }, [apiBase, profile?.profile_id, season, auditSourceSignature]);
 
   const run = async (action) => {
     const request = ++sequence.current;
@@ -182,6 +186,35 @@ export function FormationUpdates({ profile, apiBase = "" }) {
             <h2>Audit CSV</h2>
             <small>{auditSummary.issue_count || 0} problemi</small>
           </div>
+          <div className="updates-source-meta">
+            <div>
+              <span>Titolari attivi</span>
+              <strong>
+                <code>{auditSources.starters?.path || "-"}</code>
+              </strong>
+            </div>
+            <div>
+              <span>Listone attivo</span>
+              <strong>
+                <code>{auditSources.player_list?.path || "-"}</code>
+              </strong>
+            </div>
+            <div>
+              <span>Versioni</span>
+              <strong>
+                <code>
+                  {auditSources.starters?.sha256?.slice(0, 8) || "-"} /{" "}
+                  {auditSources.player_list?.sha256?.slice(0, 8) || "-"}
+                </code>
+              </strong>
+            </div>
+          </div>
+          <p className="updates-note">
+            L'audit usa esclusivamente queste fonti attive del profilo. Per
+            sostituirle carica i file in Impostazioni e salva o rigenera il
+            profilo; modificare una copia con un percorso diverso non aggiorna
+            l'audit.
+          </p>
           <div className="metric-grid updates-metrics">
             {Object.entries(FORMATION_AUDIT_LABELS).map(([key, label]) => (
               <div className="metric" key={key}>

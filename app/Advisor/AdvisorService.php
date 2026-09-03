@@ -267,8 +267,21 @@ final class AdvisorService
     /**
      * @return array<string, mixed>
      */
-    public function simulate(LeagueProfile $profile, int $iterations = 1000, int $seed = 202627, ?User $actor = null): array
-    {
+    /**
+     * @param  array<string, list<int>>|null  $rosters
+     * @return array<string, mixed>
+     */
+    public function simulate(
+        LeagueProfile $profile,
+        int $iterations = 1000,
+        int $seed = 202627,
+        ?User $actor = null,
+        string $rosterMode = 'sample',
+        ?array $rosters = null,
+    ): array {
+        if (! in_array($rosterMode, ['sample', 'auction'], true)) {
+            throw new \InvalidArgumentException("roster_mode must be 'sample' or 'auction'.");
+        }
         $outputDir = $this->datasetsDir.'/'.$profile->profileId().'/'.str_replace('/', '-', $profile->season()['season']);
         $payloadPath = $outputDir.'/auction_data.json';
         if (! is_file($payloadPath)) {
@@ -282,12 +295,17 @@ final class AdvisorService
         ArtifactFreshness::assertDatasetIsCurrent($profile, $payload, $resolver);
         $league = LeagueConfig::fromProfile($profile);
         $simulator = new SeasonSimulator;
-        $rosters = $simulator->makeSampleRosters($payload, $league);
+        $rosters = $rosterMode === 'auction'
+            ? $simulator->normalizeRosters($payload, $rosters ?? [], $league)
+            : $simulator->normalizeRosters($payload, $simulator->makeSampleRosters($payload, $league), $league);
         $result = $simulator->simulate($payload, $rosters, $iterations, $seed, $league);
         $datasetHash = $payload['meta']['profile']['dataset_input_hash'] ?? '';
+        $rosterHash = ArtifactFreshness::rosterInputHash($rosters);
         $result['meta'] = [
             'dataset_input_hash' => $datasetHash !== '' ? $datasetHash : null,
-            'simulation_input_hash' => ArtifactFreshness::simulationInputHash((string) $datasetHash, $profile),
+            'simulation_input_hash' => ArtifactFreshness::simulationInputHash((string) $datasetHash, $profile, $rosterMode, $rosterHash),
+            'roster_mode' => $rosterMode,
+            'roster_input_hash' => $rosterHash,
             'seed' => $seed,
             'iterations' => $iterations,
             'simulator_version' => ArtifactFreshness::SIMULATOR_VERSION,
@@ -295,13 +313,18 @@ final class AdvisorService
         if (! is_dir($outputDir) && ! mkdir($outputDir, 0775, true) && ! is_dir($outputDir)) {
             throw new \RuntimeException("Unable to write {$outputDir}");
         }
-        file_put_contents($outputDir.'/season_simulation.json', json_encode($result, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+        $target = $outputDir.'/season_simulation.json';
+        $temporary = $target.'.tmp';
+        file_put_contents($temporary, json_encode($result, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+        rename($temporary, $target);
         $this->recordActivity(
             $actor,
             'simulated',
             $profile->profileId(),
-            "Simulazione Monte Carlo ({$iterations} stagioni).",
-            ['iterations' => $iterations, 'seed' => $seed],
+            $rosterMode === 'auction'
+                ? "Simulazione Monte Carlo sulle rose dell'asta ({$iterations} stagioni)."
+                : "Simulazione Monte Carlo ({$iterations} stagioni).",
+            ['iterations' => $iterations, 'seed' => $seed, 'roster_mode' => $rosterMode],
         );
 
         return $result;
@@ -353,6 +376,16 @@ final class AdvisorService
         }
         $temporary = $target.'.tmp';
         file_put_contents($temporary, $contents);
+        if ($group === 'current_sources' && $sourceName === 'league_calendar') {
+            try {
+                LeagueCalendar::preprocessLegacyCalendar($temporary, $profileId);
+            } catch (\Throwable $error) {
+                @unlink($temporary);
+                throw new InvalidLeagueCalendarException(
+                    $error->getMessage().'. Scarica il modello e tieni il foglio chiamato Calendario.',
+                );
+            }
+        }
         rename($temporary, $target);
         $this->recordActivity($actor, 'uploaded', $profileId, "Caricato {$sourceName}.");
 

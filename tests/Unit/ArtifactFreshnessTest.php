@@ -28,6 +28,22 @@ class ArtifactFreshnessTest extends TestCase
         $this->assertSame(64, strlen(ArtifactFreshness::datasetInputHash($profile, $fingerprints)));
     }
 
+    public function test_roster_input_hash_ignores_order_but_tracks_ownership(): void
+    {
+        $first = ['Alpha' => [2, 1], 'Beta' => [4, 3]];
+        $reordered = ['Beta' => [3, 4], 'Alpha' => [1, 2]];
+        $moved = ['Alpha' => [1, 3], 'Beta' => [2, 4]];
+
+        $this->assertSame(
+            ArtifactFreshness::rosterInputHash($first),
+            ArtifactFreshness::rosterInputHash($reordered),
+        );
+        $this->assertNotSame(
+            ArtifactFreshness::rosterInputHash($first),
+            ArtifactFreshness::rosterInputHash($moved),
+        );
+    }
+
     public function test_file_content_changes_dataset_hash(): void
     {
         $dir = sys_get_temp_dir().'/astario-fresh-'.bin2hex(random_bytes(4));

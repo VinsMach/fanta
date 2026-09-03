@@ -4,7 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Advisor\AdvisorService;
 use App\Advisor\AuctionConflictException;
+use App\Advisor\InvalidLeagueCalendarException;
+use App\Advisor\LeagueCalendar;
 use App\Advisor\ProfileRequestException;
+use App\Advisor\RosterValidationError;
 use App\Advisor\SosFanta\SosFantaException;
 use App\Models\User;
 use App\Models\Workspace;
@@ -107,8 +110,34 @@ class AdvisorController extends Controller
         if ($iterations < 100 || $iterations > 50000) {
             return $this->error(Response::HTTP_BAD_REQUEST, 'invalid_iterations', 'Iterations must be an integer between 100 and 50000.');
         }
+        $rosterMode = $request->input('roster_mode', 'sample');
+        if (! in_array($rosterMode, ['sample', 'auction'], true)) {
+            return $this->error(Response::HTTP_BAD_REQUEST, 'invalid_roster_mode', "roster_mode must be 'sample' or 'auction'.");
+        }
+        $rosters = $request->input('rosters');
+        if ($rosterMode === 'auction') {
+            if (! is_array($rosters)) {
+                return $this->error(Response::HTTP_BAD_REQUEST, 'invalid_rosters', 'Auction simulation requires a roster object.');
+            }
+            foreach ($rosters as $team => $roster) {
+                if (! is_string($team) || ! is_array($roster) || array_filter($roster, fn ($id) => ! is_int($id))) {
+                    return $this->error(Response::HTTP_BAD_REQUEST, 'invalid_rosters', 'Rosters must map team names to arrays of integer player IDs.');
+                }
+            }
+        } elseif ($request->exists('rosters')) {
+            return $this->error(Response::HTTP_BAD_REQUEST, 'invalid_rosters', 'Sample simulation does not accept custom rosters.');
+        }
         try {
-            return response()->json($this->advisor()->simulate($profile, $iterations, $seed, $this->actor($request)));
+            return response()->json($this->advisor()->simulate(
+                $profile,
+                $iterations,
+                $seed,
+                $this->actor($request),
+                $rosterMode,
+                $rosterMode === 'auction' ? $rosters : null,
+            ));
+        } catch (RosterValidationError $error) {
+            return $this->error(Response::HTTP_UNPROCESSABLE_ENTITY, 'invalid_rosters', $error->getMessage());
         } catch (\Throwable $error) {
             report($error);
 
@@ -118,6 +147,14 @@ class AdvisorController extends Controller
                 $this->publicErrorMessage($error, 'Simulazione non riuscita.'),
             );
         }
+    }
+
+    public function leagueCalendarTemplate(): Response
+    {
+        return response(LeagueCalendar::buildLegacyCalendarTemplate(), Response::HTTP_OK, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="calendario_lega_template.xlsx"',
+        ]);
     }
 
     public function sourceStatus(Request $request): JsonResponse
@@ -141,6 +178,8 @@ class AdvisorController extends Controller
         }
         try {
             $result = $this->advisor()->storeUpload($profile, $group, $name, $filename, $request->getContent(), $this->actor($request));
+        } catch (InvalidLeagueCalendarException $error) {
+            return $this->error(Response::HTTP_UNPROCESSABLE_ENTITY, 'invalid_league_calendar', $error->getMessage());
         } catch (\InvalidArgumentException $error) {
             $code = str_contains($error->getMessage(), 'size') ? 'invalid_upload_size' : 'invalid_upload_path';
             $status = $code === 'invalid_upload_size' ? Response::HTTP_REQUEST_ENTITY_TOO_LARGE : Response::HTTP_BAD_REQUEST;

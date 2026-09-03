@@ -113,6 +113,8 @@ class SosFantaFormationUpdatesTest extends TestCase
         $this->assertSame(1, $audit['summary']['status_mismatch']);
         $this->assertSame(1, $audit['summary']['invalid_status']);
         $this->assertNotSame('', $audit['audit_hash']);
+        $this->assertSame(realpath($starters) ?: $starters, $audit['sources']['starters']['path']);
+        $this->assertSame(64, strlen($audit['sources']['player_list']['sha256']));
         $this->assertArrayHasKey('formation_text', $audit['findings'][0]);
 
         $rows = array_map('str_getcsv', file($starters));

@@ -70,6 +70,23 @@
   grid-template-columns: repeat(3, 1fr);
   margin-bottom: 8px;
 }
+.updates-source-meta {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+.updates-source-meta div {
+  display: grid;
+  gap: 2px;
+}
+.updates-source-meta span {
+  color: #aab7aa;
+}
+.updates-source-meta code {
+  overflow-wrap: anywhere;
+  color: #d8f0a0;
+}
 @media (max-width: 800px) {
   .updates-card .updates-meta,
   .updates-metrics {

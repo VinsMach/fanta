@@ -4,7 +4,7 @@ namespace App\Advisor;
 
 final class ArtifactFreshness
 {
-    public const SIMULATOR_VERSION = '1.0';
+    public const SIMULATOR_VERSION = '1.1';
 
     /**
      * @return list<array<string, mixed>>
@@ -54,8 +54,28 @@ final class ArtifactFreshness
         ]));
     }
 
-    public static function simulationInputHash(string $datasetHash, LeagueProfile $profile): string
+    /**
+     * @param  array<string, list<int>>  $rosters
+     */
+    public static function rosterInputHash(array $rosters): string
     {
+        ksort($rosters);
+        $normalized = [];
+        foreach ($rosters as $ids) {
+            $sorted = array_values($ids);
+            sort($sorted);
+            $normalized[] = $sorted;
+        }
+
+        return hash('sha256', LeagueProfile::canonicalEncode($normalized));
+    }
+
+    public static function simulationInputHash(
+        string $datasetHash,
+        LeagueProfile $profile,
+        string $rosterMode = 'sample',
+        ?string $rosterHash = null,
+    ): string {
         $data = $profile->toArray();
 
         return hash('sha256', LeagueProfile::canonicalEncode([
@@ -70,6 +90,8 @@ final class ArtifactFreshness
             'entry_fee_eur' => $data['credits']['entry_fee_eur'],
             'incomplete_lineup' => $data['incomplete_lineup'],
             'roster_slots' => $data['roster_slots'],
+            'roster_mode' => $rosterMode,
+            'roster_input_hash' => $rosterHash,
         ]));
     }
 

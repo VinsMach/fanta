@@ -3,7 +3,9 @@
 namespace Tests\Unit;
 
 use App\Advisor\LeagueCalendar;
-use PHPUnit\Framework\TestCase;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Tests\TestCase;
 
 class LeagueCalendarTest extends TestCase
 {
@@ -44,5 +46,42 @@ class LeagueCalendarTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('more than once');
         LeagueCalendar::parseLegacyTwoBlockGrid($grid, 'friends');
+    }
+
+    public function test_template_is_a_parseable_legacy_workbook(): void
+    {
+        $path = sys_get_temp_dir().'/lega-cal-'.bin2hex(random_bytes(4)).'.xlsx';
+        file_put_contents($path, LeagueCalendar::buildLegacyCalendarTemplate());
+        $calendar = LeagueCalendar::preprocessLegacyCalendar($path, 'example');
+        @unlink($path);
+
+        $this->assertSame([
+            'Squadra 1', 'Squadra 2', 'Squadra 3', 'Squadra 4',
+            'Squadra 5', 'Squadra 6', 'Squadra 7', 'Squadra 8',
+        ], $calendar['teams']);
+        $this->assertSame(range(1, 36), array_column($calendar['matchdays'], 'number'));
+        $this->assertTrue(array_reduce(
+            $calendar['matchdays'],
+            fn ($ok, $day) => $ok && count($day['fixtures']) === 4,
+            true,
+        ));
+    }
+
+    public function test_reader_reports_missing_calendario_sheet_clearly(): void
+    {
+        $spreadsheet = new Spreadsheet;
+        $spreadsheet->getActiveSheet()->setTitle('Altro');
+        $path = sys_get_temp_dir().'/lega-cal-missing-'.bin2hex(random_bytes(4)).'.xlsx';
+        $writer = new Xlsx($spreadsheet);
+        $writer->save($path);
+        $spreadsheet->disconnectWorksheets();
+
+        try {
+            $this->expectException(\InvalidArgumentException::class);
+            $this->expectExceptionMessage("worksheet 'Calendario' is required");
+            LeagueCalendar::preprocessLegacyCalendar($path, 'example');
+        } finally {
+            @unlink($path);
+        }
     }
 }

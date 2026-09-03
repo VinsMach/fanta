@@ -34,6 +34,7 @@ Route::middleware('auth')->group(function () {
             Route::post('/simulate', [AdvisorController::class, 'simulate']);
             Route::post('/sources/status', [AdvisorController::class, 'sourceStatus']);
             Route::put('/uploads/{profile}/{group}/{name}', [AdvisorController::class, 'upload']);
+            Route::get('/templates/league-calendar.xlsx', [AdvisorController::class, 'leagueCalendarTemplate']);
             Route::get('/auction-state/{profile}', [AdvisorController::class, 'showAuction']);
             Route::put('/auction-state/{profile}', [AdvisorController::class, 'saveAuction']);
             Route::post('/auction-state/{profile}/events', [AdvisorController::class, 'applyAuction']);

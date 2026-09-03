@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Advisor\LeagueCalendar;
 use Illuminate\Support\Facades\File;
 use Tests\TestCase;
 
@@ -224,6 +225,36 @@ class AdvisorApiTest extends TestCase
         } finally {
             File::deleteDirectory($out);
         }
+    }
+
+    public function test_league_calendar_template_is_downloadable(): void
+    {
+        $response = $this->get('/api/templates/league-calendar.xlsx');
+        $response->assertOk();
+        $this->assertStringContainsString(
+            'calendario_lega_template.xlsx',
+            (string) $response->headers->get('Content-Disposition'),
+        );
+        $this->assertStringContainsString(
+            'spreadsheetml.sheet',
+            (string) $response->headers->get('Content-Type'),
+        );
+        $this->assertGreaterThan(1000, strlen($response->getContent()));
+    }
+
+    public function test_invalid_league_calendar_upload_is_rejected_without_replacing_a_valid_file(): void
+    {
+        $valid = LeagueCalendar::buildLegacyCalendarTemplate();
+        $server = [
+            'CONTENT_TYPE' => 'application/octet-stream',
+            'HTTP_X_FILENAME' => 'calendar.xlsx',
+        ];
+        $this->call('PUT', '/api/uploads/example-2026-27/current_sources/league_calendar', [], [], [], $server, $valid)
+            ->assertOk();
+
+        $this->call('PUT', '/api/uploads/example-2026-27/current_sources/league_calendar', [], [], [], $server, 'not an xlsx workbook')
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'invalid_league_calendar');
     }
 
     /**

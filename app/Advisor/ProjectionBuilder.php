@@ -394,10 +394,10 @@ final class ProjectionBuilder
                 continue;
             }
             if (isset($guideById[$id])) {
-                throw new \InvalidArgumentException('guide_asta_sosfanta: IDs must be unique and present in the listone');
+                throw new \InvalidArgumentException('guide_asta_sosfanta: IDs must be unique');
             }
             if (! isset($listoneIds[$id])) {
-                throw new \InvalidArgumentException('guide_asta_sosfanta: IDs must be unique and present in the listone');
+                continue;
             }
             $guideById[$id] = $entry;
         }

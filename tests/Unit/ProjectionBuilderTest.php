@@ -34,6 +34,16 @@ class ProjectionBuilderTest extends TestCase
         );
     }
 
+    public function test_guide_ids_absent_from_the_listone_are_skipped(): void
+    {
+        $guide = [
+            ['id_fantacalcio' => 1, 'fascia' => 'TOP'],
+            ['id_fantacalcio' => 99, 'fascia' => 'SEMITOP'],
+        ];
+
+        $this->assertSame([1], array_keys(ProjectionBuilder::activeAuctionGuide($guide, [['Id' => 1]])));
+    }
+
     public function test_clean_record_converts_blank_csv_cells_to_json_null(): void
     {
         $this->assertSame(
