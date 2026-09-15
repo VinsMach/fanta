@@ -47,6 +47,12 @@ const ROLE_LABELS = {
   C: "Centrocampisti",
   A: "Attaccanti",
 };
+const AVAILABILITY_LABELS = {
+  TITOLARE: "Titolare",
+  BALLOTTAGGIO: "Ballottaggio",
+  RISERVA: "Riserva",
+  NON_CLASSIFICATO: "Non classificato",
+};
 const formatTier = (tier) =>
   tier && tier !== "INFORTUNATO" ? tier.replaceAll("_", " ") : "NON CLASSIFICATO";
 const formatKeeperHierarchy = (value) =>
@@ -979,12 +985,14 @@ function PlayersView({ data, rules, selected, setSelected }) {
   const [query, setQuery] = useState("");
   const [role, setRole] = useState("TUTTI");
   const [team, setTeam] = useState("TUTTE");
+  const [availability, setAvailability] = useState("TUTTE");
   const valuation = createRoleValuation(data.players, rules);
   const rows = data.players
     .filter(
       (p) =>
         (role === "TUTTI" || p.ruolo === role) &&
         (team === "TUTTE" || p.squadra === team) &&
+        (availability === "TUTTE" || p.disponibilita?.status === availability) &&
         p.nome.toLowerCase().includes(query.toLowerCase()),
     )
     .sort((a, b) => valuation.normalizedFvm(b) - valuation.normalizedFvm(a));
@@ -1001,16 +1009,36 @@ function PlayersView({ data, rules, selected, setSelected }) {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Cerca un giocatore"
         />
-        <select value={role} onChange={(e) => setRole(e.target.value)}>
+        <select
+          value={role}
+          onChange={(e) => setRole(e.target.value)}
+          aria-label="Ruolo"
+        >
           <option>TUTTI</option>
           {Object.keys(ROLE_LABELS).map((r) => (
             <option key={r}>{r}</option>
           ))}
         </select>
-        <select value={team} onChange={(e) => setTeam(e.target.value)}>
+        <select
+          value={team}
+          onChange={(e) => setTeam(e.target.value)}
+          aria-label="Squadra"
+        >
           <option>TUTTE</option>
           {data.teams.map((t) => (
             <option key={t.squadra}>{t.squadra}</option>
+          ))}
+        </select>
+        <select
+          value={availability}
+          onChange={(e) => setAvailability(e.target.value)}
+          aria-label="Disponibilità"
+        >
+          <option value="TUTTE">Disponibilità</option>
+          {Object.entries(AVAILABILITY_LABELS).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
           ))}
         </select>
         <span>{rows.length} risultati</span>
