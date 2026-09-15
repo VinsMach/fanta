@@ -84,6 +84,7 @@ function App() {
   const [isSimulating, setIsSimulating] = useState(false);
   const [simulationStatus, setSimulationStatus] = useState("");
   const [auctionInput, setAuctionInput] = useState(emptyAuctionInput);
+  const [assignedPlayerIds, setAssignedPlayerIds] = useState(() => new Set());
   const apiBase = window.APP_API_BASE || "";
   const [view, setView] = useState("overview");
   const [selectedPlayer, setSelectedPlayer] = useState(null);
@@ -115,6 +116,7 @@ function App() {
   useEffect(() => {
     if (!profile || !data) {
       setAuctionInput(emptyAuctionInput);
+      setAssignedPlayerIds(new Set());
       return undefined;
     }
     const controller = new AbortController();
@@ -122,6 +124,9 @@ function App() {
       .then((payload) => {
         const rules = rulesFor(profile, data);
         const board = hydrateAuctionBoard(payload.state, data.players, rules);
+        setAssignedPlayerIds(
+          new Set(Object.keys(board.state.assigned || {}).map(String)),
+        );
         setAuctionInput(
           auctionSimulationInput(
             {
@@ -134,12 +139,13 @@ function App() {
           ),
         );
       })
-      .catch(() =>
+      .catch(() => {
+        setAssignedPlayerIds(new Set());
         setAuctionInput({
           ...emptyAuctionInput,
           reason: "Impossibile leggere l'asta salvata.",
-        }),
-      );
+        });
+      });
     return () => controller.abort();
   }, [apiBase, profile, data, view]);
   useEffect(() => {
@@ -385,6 +391,7 @@ function App() {
           rules={activeRules}
           selected={selectedPlayer}
           setSelected={setSelectedPlayer}
+          assignedIds={assignedPlayerIds}
         />
       )}
       {view === "teams" && (
@@ -981,20 +988,25 @@ function InjuryPlayerList({ title, players, injuries, setPlayerInjured, empty })
   );
 }
 
-function PlayersView({ data, rules, selected, setSelected }) {
+function PlayersView({ data, rules, selected, setSelected, assignedIds = new Set() }) {
   const [query, setQuery] = useState("");
   const [role, setRole] = useState("TUTTI");
   const [team, setTeam] = useState("TUTTE");
   const [availability, setAvailability] = useState("TUTTE");
+  const [auctionFilter, setAuctionFilter] = useState("LIBERI");
+  const [hideAssigned, setHideAssigned] = useState(true);
   const valuation = createRoleValuation(data.players, rules);
   const rows = data.players
-    .filter(
-      (p) =>
-        (role === "TUTTI" || p.ruolo === role) &&
-        (team === "TUTTE" || p.squadra === team) &&
-        (availability === "TUTTE" || p.disponibilita?.status === availability) &&
-        p.nome.toLowerCase().includes(query.toLowerCase()),
-    )
+    .filter((p) => {
+      if (role !== "TUTTI" && p.ruolo !== role) return false;
+      if (team !== "TUTTE" && p.squadra !== team) return false;
+      if (availability !== "TUTTE" && p.disponibilita?.status !== availability) return false;
+      if (!p.nome.toLowerCase().includes(query.toLowerCase())) return false;
+      const taken = assignedIds.has(playerIdKey(p.id));
+      if (auctionFilter === "ASSEGNATI") return taken;
+      if (auctionFilter === "LIBERI" || hideAssigned) return !taken;
+      return true;
+    })
     .sort((a, b) => valuation.normalizedFvm(b) - valuation.normalizedFvm(a));
   const player = selected || rows[0];
   return (
@@ -1041,6 +1053,32 @@ function PlayersView({ data, rules, selected, setSelected }) {
             </option>
           ))}
         </select>
+        <select
+          value={auctionFilter}
+          onChange={(e) => {
+            const next = e.target.value;
+            setAuctionFilter(next);
+            if (next === "ASSEGNATI") setHideAssigned(false);
+            if (next === "LIBERI") setHideAssigned(true);
+          }}
+          aria-label="Stato in asta"
+        >
+          <option value="TUTTI">In asta: tutti</option>
+          <option value="LIBERI">In asta: liberi</option>
+          <option value="ASSEGNATI">In asta: già assegnati</option>
+        </select>
+        <label className="filter-check">
+          <input
+            type="checkbox"
+            checked={hideAssigned && auctionFilter !== "ASSEGNATI"}
+            onChange={(e) => {
+              const next = e.target.checked;
+              setHideAssigned(next);
+              setAuctionFilter(next ? "LIBERI" : "TUTTI");
+            }}
+          />
+          Nascondi già assegnati
+        </label>
         <span>{rows.length} risultati</span>
       </div>
       <div className="player-layout">
@@ -1062,6 +1100,7 @@ function PlayersView({ data, rules, selected, setSelected }) {
                 <b>{p.nome}</b>
                 <small>
                   {p.squadra} · {formatTier(p.guida_asta_fascia)}
+                  {assignedIds.has(playerIdKey(p.id)) ? " · già assegnato" : ""}
                 </small>
               </span>
               <span className={"status " + statusClass(p.disponibilita.status)}>
