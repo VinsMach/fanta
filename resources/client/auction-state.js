@@ -246,22 +246,54 @@ export const recoverAuction = (saved, players, rules) => {
   };
 };
 
+/** Keep leftover credits in sync with the league budget from Impostazioni. */
+export const alignAuctionCredits = (state, rules) => {
+  const starting = integer(rules?.startingCredits, 0);
+  if (!state?.teams?.length || starting == null) return state;
+  return {
+    ...state,
+    teams: state.teams.map((team, index) => {
+      const spent = (state.history || []).reduce(
+        (sum, item) => sum + (item.owner === index ? Number(item.price) || 0 : 0),
+        0,
+      );
+      const credits = Math.max(0, starting - spent);
+      if (team.startingCredits === starting && team.credits === credits) return team;
+      return { ...team, startingCredits: starting, credits };
+    }),
+  };
+};
+
+const withAlignedCredits = (board, rules) => {
+  const state = alignAuctionCredits(board.state, rules);
+  const rebased = state.teams.some(
+    (team, index) =>
+      team.startingCredits !== board.state.teams[index].startingCredits ||
+      team.credits !== board.state.teams[index].credits,
+  );
+  return { ...board, state, rebased };
+};
+
 /** Prefer a complete rehydrate; otherwise keep compatible assignments. */
 export const hydrateAuctionBoard = (saved, players, rules) => {
   const state = rehydrateAuction(saved, players, rules);
-  if (state) return { state, status: "valid", unresolved: [] };
+  if (state) return withAlignedCredits({ state, status: "valid", unresolved: [] }, rules);
   const recovered = recoverAuction(saved, players, rules);
   if (recovered?.state) {
-    return {
-      state: recovered.state,
-      status: recovered.unresolved.length ? "recovered" : "valid",
-      unresolved: recovered.unresolved,
-    };
+    return withAlignedCredits(
+      {
+        state: recovered.state,
+        status: recovered.unresolved.length ? "recovered" : "valid",
+        unresolved: recovered.unresolved,
+      },
+      rules,
+    );
   }
   return {
     state: emptyAuction(rules),
     status: saved ? "incompatible" : "missing",
     unresolved: [],
+    rebased: false,
   };
 };
 

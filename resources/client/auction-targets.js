@@ -80,3 +80,46 @@ export const liveBuyTargets = ({
   }
   return targets;
 };
+
+/**
+ * Named live buys when the worker list is missing or empty.
+ * Costs are scaled from listone FVM onto the league budget.
+ */
+export const fallbackBuyTargets = ({
+  pool,
+  needs,
+  phaseRole,
+  contribution,
+  sourceFvm,
+  credits,
+  startingCredits,
+  reserve = 1,
+  minPrice = 1,
+  roleBudgetPercentages = {},
+} = {}) => {
+  const budget = Math.max(1, Number(startingCredits) || Number(credits) || 1);
+  const roleOrder = (phaseRole ? [phaseRole] : Object.keys(needs || {})).filter(
+    (role) => (needs?.[role] || 0) > 0,
+  );
+  const bidCaps = Object.fromEntries(
+    Object.keys(needs || {}).map((role) => [
+      role,
+      Math.max(
+        minPrice,
+        Math.floor((budget * Number(roleBudgetPercentages[role] || 0)) / 100),
+      ),
+    ]),
+  );
+  return liveBuyTargets({
+    pool,
+    needs,
+    roleOrder,
+    contribution,
+    costFor: (player) =>
+      Math.max(1, Math.round((Number(sourceFvm(player)) || 1) * (budget / 1000))),
+    credits,
+    reserve,
+    minPrice,
+    bidCaps,
+  });
+};

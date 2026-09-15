@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { liveBuyTargets } from "./auction-targets.js";
+import { fallbackBuyTargets, liveBuyTargets } from "./auction-targets.js";
 
 const player = (id, ruolo, value, cost, name = `P${id}`) => ({
   id,
@@ -88,4 +88,24 @@ test("returns no names when the roster is already complete", () => {
   });
 
   assert.deepEqual(targets, []);
+});
+
+test("fallback names players scaled onto a 500-credit budget", () => {
+  const targets = fallbackBuyTargets({
+    pool: [
+      { id: 1, ruolo: "A", nome: "Punta", squadra: "Roma", fvm: 80 },
+      { id: 2, ruolo: "P", nome: "Portiere", squadra: "Roma", fvm: 20 },
+    ],
+    needs: { P: 1, A: 1 },
+    contribution: (item) => (item.ruolo === "A" ? 90 : 40),
+    sourceFvm: (item) => item.fvm,
+    credits: 500,
+    startingCredits: 500,
+    reserve: 1,
+    minPrice: 1,
+    roleBudgetPercentages: { P: 7, A: 50 },
+  });
+
+  assert.ok(targets.length >= 1);
+  assert.equal(targets.some((item) => item.name === "Portiere" || item.name === "Punta"), true);
 });

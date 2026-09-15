@@ -215,6 +215,11 @@ export function FormationUpdates({ profile, apiBase = "" }) {
             profilo; modificare una copia con un percorso diverso non aggiorna
             l'audit.
           </p>
+          <p className="updates-note">
+            Nomi irrisolti (cambio squadra, estero, ceduti) non si correggono da
+            questa pagina: aggiorna titolari.csv oppure identity_overrides.json,
+            poi rigenera i dati.
+          </p>
           <div className="metric-grid updates-metrics">
             {Object.entries(FORMATION_AUDIT_LABELS).map(([key, label]) => (
               <div className="metric" key={key}>

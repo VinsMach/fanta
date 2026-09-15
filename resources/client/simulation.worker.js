@@ -400,16 +400,18 @@ const evaluateOverview = (data = {}) => {
     .map(({ role, urgency, reason }) => ({ role, urgency, reason }));
 
   const phaseRole = activeNominationRole(teams, rules);
-  const roleOrder = phaseRole
-    ? [phaseRole]
-    : priorities.filter((item) => item.urgency !== "COMPLETO").map((item) => item.role);
+  const roleOrder = (
+    phaseRole
+      ? [phaseRole]
+      : priorities.filter((item) => item.urgency !== "COMPLETO").map((item) => item.role)
+  ).filter((role) => (needs[role] || 0) > 0);
   const bidCaps = Object.fromEntries(
     roles.map((role) => [role, budgetPlan[role].bidCap]),
   );
   const targets = liveBuyTargets({
     pool,
     needs,
-    roleOrder,
+    roleOrder: roleOrder.length ? roleOrder : roles.filter((role) => (needs[role] || 0) > 0),
     contribution,
     costFor,
     credits,

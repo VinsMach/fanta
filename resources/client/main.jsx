@@ -27,7 +27,8 @@ import {
   saveAuctionState,
   seasonSimulationPath,
 } from "./profile-client.js";
-import { createRoleValuation, sourceFvm } from "./player-valuation.js";
+import { fallbackBuyTargets } from "./auction-targets.js";
+import { createRoleValuation, projectedContribution, sourceFvm } from "./player-valuation.js";
 import {
   auctionSimulationInput,
   emptyAuctionInput,
@@ -1535,6 +1536,7 @@ function Auction({ data, openPlayer, rules, profileId }) {
         state: emptyAuction(activeRules),
         status: "missing",
         unresolved: [],
+        rebased: false,
       };
       for (const key of keys) {
         const saved = JSON.parse(localStorage.getItem(key) || "null");
@@ -1549,6 +1551,7 @@ function Auction({ data, openPlayer, rules, profileId }) {
         state: emptyAuction(activeRules),
         status: "missing",
         unresolved: [],
+        rebased: false,
       };
     }
   };
@@ -1574,7 +1577,7 @@ function Auction({ data, openPlayer, rules, profileId }) {
     lastRemoteAt.current = payload?.updated_at || lastRemoteAt.current;
     if (payload?.revision != null) lastRemoteRevision.current = Number(payload.revision) || 0;
     if (payload?.user) setLastEditor(payload.user);
-    skipPersist.current = true;
+    skipPersist.current = board.status === "recovered" || !board.rebased;
     setAuctionStatus(board.status);
     setUnresolved(board.unresolved);
     setState(board.state);
@@ -1611,8 +1614,8 @@ function Auction({ data, openPlayer, rules, profileId }) {
       : [];
   });
   useEffect(() => {
-    skipPersist.current = true;
     const board = loadAuctionBoard();
+    skipPersist.current = board.status === "recovered" || !board.rebased;
     setAuctionStatus(board.status);
     setUnresolved(board.unresolved);
     setState(board.state);
@@ -1751,6 +1754,28 @@ function Auction({ data, openPlayer, rules, profileId }) {
     setMessage(`Hai selezionato ${candidate.nome}. Scegli squadra e prezzo.`);
     setMessageType("info");
   };
+  const remainingPlayers = data.players.filter(
+    (candidate) => !state.assigned[playerIdKey(candidate.id)],
+  );
+  const mine = state.teams[userTeamIndex];
+  const liveTargets =
+    overviewAdvice?.targets?.length > 0
+      ? overviewAdvice.targets
+      : fallbackBuyTargets({
+          pool: remainingPlayers,
+          needs: slotsLeft(mine, activeRules),
+          phaseRole: activeRole,
+          contribution: projectedContribution,
+          sourceFvm,
+          credits: mine.credits,
+          startingCredits: activeRules.startingCredits,
+          reserve: activeRules.auction.reserve,
+          minPrice: activeRules.auction.minPrice,
+          roleBudgetPercentages: activeRules.auction.roleBudgetPercentages,
+        });
+  const overviewForUi = overviewAdvice
+    ? { ...overviewAdvice, targets: liveTargets }
+    : null;
   const assign = () => {
     const value = Number(price),
       team = state.teams[owner];
@@ -2022,7 +2047,7 @@ function Auction({ data, openPlayer, rules, profileId }) {
         </div>
       </section>
       <AuctionOverview
-        overview={overviewAdvice}
+        overview={overviewForUi}
         onSelectPlayer={selectPlayer}
         players={data.players}
       />
