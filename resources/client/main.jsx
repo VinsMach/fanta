@@ -1407,8 +1407,11 @@ function AuctionStrategy({ advice }) {
   );
 }
 
-function AuctionOverview({ overview }) {
+function AuctionOverview({ overview, onSelectPlayer, players }) {
   if (!overview) return null;
+  const targets = overview.targets || [];
+  const phaseRole = overview.phaseRole;
+  const slotsOpen = overview.summary?.slotsOpen ?? 0;
   return (
     <section
       className="strategy-overview"
@@ -1426,6 +1429,52 @@ function AuctionOverview({ overview }) {
             + {overview.summary.reservedCredits} riservati agli slot
           </small>
         </div>
+      </div>
+      <div className="buy-targets">
+        <div className="buy-targets-heading">
+          <h3>Chi comprare ora</h3>
+          <p>
+            {phaseRole
+              ? `In questa fase puoi chiamare solo ${ROLE_LABELS[phaseRole].toLowerCase()}.`
+              : "Nomi sulla tua rosa attuale. Si aggiornano dopo ogni assegnazione."}
+          </p>
+        </div>
+        {targets.length ? (
+          <ul>
+            {targets.map((target) => (
+              <li key={target.id}>
+                <button
+                  type="button"
+                  className={target.affordable ? "" : "stretch"}
+                  onClick={() => {
+                    const next = players.find(
+                      (player) => String(player.id) === String(target.id),
+                    );
+                    if (next) onSelectPlayer?.(next);
+                  }}
+                >
+                  <i className={"role " + target.role}>{target.role}</i>
+                  <span>
+                    <b>{target.name}</b>
+                    <small>
+                      {target.team} · stima {target.estimatedCost} cr.
+                    </small>
+                  </span>
+                  <em>{target.affordable ? "Chiama" : "Fuori budget"}</em>
+                </button>
+                <p>{target.reason}</p>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="buy-targets-empty">
+            {slotsOpen < 1
+              ? "Rosa completa. Nessun acquisto da suggerire."
+              : phaseRole
+                ? `I tuoi ${ROLE_LABELS[phaseRole].toLowerCase()} sono completi. Aspetta il resto della lega.`
+                : "Nessun nominativo utile con i posti e i crediti rimasti."}
+          </p>
+        )}
       </div>
       <div className="priority-grid">
         {overview.priorities.map((priority) => {
@@ -1972,7 +2021,11 @@ function Auction({ data, openPlayer, rules, profileId }) {
           </small>
         </div>
       </section>
-      <AuctionOverview overview={overviewAdvice} />
+      <AuctionOverview
+        overview={overviewAdvice}
+        onSelectPlayer={selectPlayer}
+        players={data.players}
+      />
       {auctionStatus === "recovered" ? (
         <section className="auction-status auction-recovery" role="status">
           <strong>Asta ripristinata con verifiche</strong>

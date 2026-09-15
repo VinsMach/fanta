@@ -1,4 +1,6 @@
 import { normalizeRules } from "./league-rules.js";
+import { activeNominationRole } from "./auction-nomination.js";
+import { liveBuyTargets } from "./auction-targets.js";
 import {
   createRoleValuation,
   projectedContribution,
@@ -397,10 +399,31 @@ const evaluateOverview = (data = {}) => {
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map(({ role, urgency, reason }) => ({ role, urgency, reason }));
 
+  const phaseRole = activeNominationRole(teams, rules);
+  const roleOrder = phaseRole
+    ? [phaseRole]
+    : priorities.filter((item) => item.urgency !== "COMPLETO").map((item) => item.role);
+  const bidCaps = Object.fromEntries(
+    roles.map((role) => [role, budgetPlan[role].bidCap]),
+  );
+  const targets = liveBuyTargets({
+    pool,
+    needs,
+    roleOrder,
+    contribution,
+    costFor,
+    credits,
+    reserve: rules.auction.reserve,
+    minPrice: rules.auction.minPrice,
+    bidCaps,
+  });
+
   return {
     kind: "overview",
     priorities,
     rolePlan: plans,
+    targets,
+    phaseRole,
     summary: {
       owner: ownerIndex,
       ownerName: team.name || `Squadra ${ownerIndex + 1}`,
