@@ -616,7 +616,12 @@ final class AdvisorService
                 throw new AuctionConflictException($snapshot, 'Questo giocatore è già stato assegnato su un altro schermo.');
             }
         }
-        $payload['history'][] = ['playerId' => $playerId, 'owner' => $owner, 'price' => $price];
+        $payload['history'][] = [
+            'playerId' => $playerId,
+            'owner' => $owner,
+            'price' => $price,
+            'identity' => $this->auctionIdentity($event['identity'] ?? null),
+        ];
         $payload['undone'] = [];
 
         return $payload;
@@ -688,9 +693,37 @@ final class AdvisorService
         return [
             'version' => $version,
             'teams' => array_values($teams),
-            'history' => array_values($history),
-            'undone' => array_values($undone),
+            'history' => array_map($this->auctionHistoryItem(...), array_values($history)),
+            'undone' => array_map($this->auctionHistoryItem(...), array_values($undone)),
         ];
+    }
+
+    private function auctionHistoryItem(mixed $item): mixed
+    {
+        if (! is_array($item)) {
+            return $item;
+        }
+        $item['identity'] = $this->auctionIdentity($item['identity'] ?? null);
+
+        return $item;
+    }
+
+    /**
+     * @return array{name: string, team: string, role: string}|null
+     */
+    private function auctionIdentity(mixed $value): ?array
+    {
+        if (! is_array($value)) {
+            return null;
+        }
+        $name = is_string($value['name'] ?? null) ? mb_substr(trim($value['name']), 0, 120) : '';
+        $team = is_string($value['team'] ?? null) ? mb_substr(trim($value['team']), 0, 120) : '';
+        $role = is_string($value['role'] ?? null) ? mb_substr(trim($value['role']), 0, 8) : '';
+        if ($name === '' && $team === '' && $role === '') {
+            return null;
+        }
+
+        return ['name' => $name, 'team' => $team, 'role' => $role];
     }
 
     /**

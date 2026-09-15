@@ -8,11 +8,12 @@ import { activeNominationRole } from "./auction-nomination.js";
 import {
   auctionStorageKey,
   emptyAuction,
+  hydrateAuctionBoard,
   isValidBid,
   legacyAuctionStorageKeys,
   legalMaxBid,
   playerIdKey,
-  rehydrateAuction,
+  playerIdentity,
   serializeAuction,
   slotsLeft,
 } from "./auction-state.js";
@@ -112,15 +113,17 @@ function App() {
     const controller = new AbortController();
     loadAuctionState(profile.profile_id, { apiBase, signal: controller.signal })
       .then((payload) => {
+        const rules = rulesFor(profile, data);
+        const board = hydrateAuctionBoard(payload.state, data.players, rules);
         setAuctionInput(
           auctionSimulationInput(
             {
               storageReadOk: true,
-              auctionStatus: "valid",
-              teams: payload.state?.teams || [],
+              auctionStatus: board.status,
+              teams: board.state.teams,
             },
             data.calendario_lega,
-            rulesFor(profile, data),
+            rules,
           ),
         );
       })
@@ -1476,22 +1479,34 @@ function Auction({ data, openPlayer, rules, profileId }) {
       ? configuredUserIndex
       : (activeRules.teamNames?.indexOf(activeRules.userTeam) ?? -1),
   );
-  const loadAuction = () => {
+  const loadAuctionBoard = () => {
     try {
       const keys = [storageKey, ...legacyAuctionStorageKeys(activeProfileId, workspaceId)];
+      let fallback = {
+        state: emptyAuction(activeRules),
+        status: "missing",
+        unresolved: [],
+      };
       for (const key of keys) {
         const saved = JSON.parse(localStorage.getItem(key) || "null");
-        const hydrated = rehydrateAuction(saved, data.players, activeRules);
-        if (hydrated) return hydrated;
+        if (!saved) continue;
+        const board = hydrateAuctionBoard(saved, data.players, activeRules);
+        if (board.status === "valid" || board.status === "recovered") return board;
+        fallback = board;
       }
-      return emptyAuction(activeRules);
+      return fallback;
     } catch {
-      return emptyAuction(activeRules);
+      return {
+        state: emptyAuction(activeRules),
+        status: "missing",
+        unresolved: [],
+      };
     }
   };
-  const [state, setState] = useState(() => {
-    return loadAuction();
-  });
+  const initialBoard = loadAuctionBoard();
+  const [state, setState] = useState(initialBoard.state);
+  const [auctionStatus, setAuctionStatus] = useState(initialBoard.status);
+  const [unresolved, setUnresolved] = useState(initialBoard.unresolved);
   const [userTeamIndex, setUserTeamIndex] = useState(defaultUserTeamIndex);
   const [query, setQuery] = useState("");
   const [player, setPlayer] = useState(null);
@@ -1506,15 +1521,21 @@ function Auction({ data, openPlayer, rules, profileId }) {
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const worker = useRef();
   const skipPersist = useRef(false);
+  const applyAuctionBoard = (board, payload) => {
+    lastRemoteAt.current = payload?.updated_at || lastRemoteAt.current;
+    if (payload?.revision != null) lastRemoteRevision.current = Number(payload.revision) || 0;
+    if (payload?.user) setLastEditor(payload.user);
+    skipPersist.current = true;
+    setAuctionStatus(board.status);
+    setUnresolved(board.unresolved);
+    setState(board.state);
+  };
   const applyServerAuction = (payload) => {
     if (!payload?.state) return false;
-    const hydrated = rehydrateAuction(payload.state, data.players, activeRules);
-    if (!hydrated) return false;
-    lastRemoteAt.current = payload.updated_at || "";
-    lastRemoteRevision.current = Number(payload.revision) || 0;
-    if (payload.user) setLastEditor(payload.user);
-    skipPersist.current = true;
-    setState(hydrated);
+    applyAuctionBoard(
+      hydrateAuctionBoard(payload.state, data.players, activeRules),
+      payload,
+    );
     return true;
   };
   const rememberRevision = (payload) => {
@@ -1542,7 +1563,10 @@ function Auction({ data, openPlayer, rules, profileId }) {
   });
   useEffect(() => {
     skipPersist.current = true;
-    setState(loadAuction());
+    const board = loadAuctionBoard();
+    setAuctionStatus(board.status);
+    setUnresolved(board.unresolved);
+    setState(board.state);
     setUserTeamIndex(defaultUserTeamIndex);
     setOwner(defaultUserTeamIndex);
     setPlayer(null);
@@ -1559,7 +1583,12 @@ function Auction({ data, openPlayer, rules, profileId }) {
           applyServerAuction(remote);
           return;
         }
-        const saved = await saveAuctionState(activeProfileId, serializeAuction(loadAuction()), {
+        const local = loadAuctionBoard();
+        if (local.status === "recovered" || local.status === "incompatible") {
+          applyAuctionBoard(local);
+          return;
+        }
+        const saved = await saveAuctionState(activeProfileId, serializeAuction(local.state), {
           revision: lastRemoteRevision.current,
         });
         if (!cancelled) rememberRevision(saved);
@@ -1572,6 +1601,10 @@ function Auction({ data, openPlayer, rules, profileId }) {
     };
   }, [storageKey, rulesSignature]);
   useEffect(() => {
+    if (auctionStatus === "recovered" || auctionStatus === "incompatible") {
+      if (skipPersist.current) skipPersist.current = false;
+      return;
+    }
     const serialized = serializeAuction(state);
     localStorage.setItem(storageKey, JSON.stringify(serialized));
     if (skipPersist.current) {
@@ -1586,7 +1619,7 @@ function Auction({ data, openPlayer, rules, profileId }) {
         .catch((error) => handleAuctionConflict(error));
     }, 400);
     return () => clearTimeout(handle);
-  }, [state, storageKey, activeProfileId]);
+  }, [state, storageKey, activeProfileId, auctionStatus]);
   useEffect(() => {
     let inFlight = false;
     const pull = async () => {
@@ -1721,7 +1754,7 @@ function Auction({ data, openPlayer, rules, profileId }) {
         ...s.assigned,
         [playerIdKey(player.id)]: { owner, price: value },
       },
-      history: [...s.history, { playerId: player.id, owner, price: value }],
+      history: [...s.history, { playerId: player.id, owner, price: value, identity: playerIdentity(player) }],
       undone: [],
     }));
     applyAuctionEvent(activeProfileId, {
@@ -1730,6 +1763,7 @@ function Auction({ data, openPlayer, rules, profileId }) {
       owner,
       price: value,
       player_name: player.nome,
+      identity: playerIdentity(player),
     })
       .then((payload) => {
         if (!applyServerAuction(payload)) rememberRevision(payload);
@@ -1843,6 +1877,8 @@ function Auction({ data, openPlayer, rules, profileId }) {
       )
     )
       return;
+    setAuctionStatus("valid");
+    setUnresolved([]);
     setState(emptyAuction(activeRules));
     setPlayer(null);
     setQuery("");
@@ -1937,6 +1973,26 @@ function Auction({ data, openPlayer, rules, profileId }) {
         </div>
       </section>
       <AuctionOverview overview={overviewAdvice} />
+      {auctionStatus === "recovered" ? (
+        <section className="auction-status auction-recovery" role="status">
+          <strong>Asta ripristinata con verifiche</strong>
+          <p>
+            {unresolved.length} assegnazion
+            {unresolved.length === 1 ? "e richiede" : "i richiedono"} una verifica
+            dopo l'aggiornamento del listone. Le altre sono state mantenute
+            {unresolved[0]?.name ? `: ${unresolved.map((item) => item.name).join(", ")}` : ""}.
+          </p>
+        </section>
+      ) : null}
+      {auctionStatus === "incompatible" ? (
+        <section className="auction-status error" role="status">
+          <strong>Asta non compatibile</strong>
+          <p>
+            Lo stato salvato non è compatibile con il dataset o le regole correnti.
+            Le assegnazioni non sono state caricate.
+          </p>
+        </section>
+      ) : null}
       <p
         className={`auction-status ${messageType}`}
         role="status"

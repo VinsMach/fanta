@@ -261,7 +261,7 @@ class AdvisorController extends Controller
         try {
             return response()->json($this->advisor()->applyAuctionEvent(
                 $profile,
-                $request->only(['type', 'playerId', 'player_id', 'owner', 'price', 'player_name']),
+                $request->only(['type', 'playerId', 'player_id', 'owner', 'price', 'player_name', 'identity']),
                 $this->actor($request),
             ));
         } catch (AuctionConflictException $error) {

@@ -97,10 +97,13 @@ class AdvisorApiTest extends TestCase
             'owner' => 0,
             'price' => 20,
             'player_name' => 'Totti',
+            'identity' => ['name' => 'totti', 'team' => 'roma', 'role' => 'A'],
         ])
             ->assertOk()
             ->assertJsonPath('revision', 2)
             ->assertJsonPath('state.history.0.playerId', 10)
+            ->assertJsonPath('state.history.0.identity.name', 'totti')
+            ->assertJsonPath('state.history.0.identity.role', 'A')
             ->assertJsonPath('user', 'Vincenzo');
 
         $this->postJson('/api/auction-state/example-2026-27/events', [
